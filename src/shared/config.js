@@ -194,6 +194,7 @@ export function validateConfig(config) {
     proxies: proxies.filter(Boolean),
     rules: rules.filter(Boolean)
   };
+  const endpoints = new Map();
   const proxyIds = new Set();
   const rulePatterns = new Set();
 
@@ -202,6 +203,12 @@ export function validateConfig(config) {
       errors.push(`代理 ID 重复：${proxy.id}`);
     }
     proxyIds.add(proxy.id);
+    const endpoint = proxy.host + ":" + proxy.port;
+    const other = endpoints.get(endpoint);
+    if (other && (other.username !== proxy.username || other.password !== proxy.password)) {
+      errors.push("同一代理地址不能使用不同认证信息：" + endpoint);
+    }
+    endpoints.set(endpoint, proxy);
   });
 
   if (source.globalProxyEnabled && !knownProxyIds.has(rawGlobalProxyId)) {

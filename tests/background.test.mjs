@@ -42,3 +42,35 @@ test('serialize competing saves, surface settings failures and release control',
   assert.equal((await save(disabled)).ok, true);
   assert.equal(calls.at(-1)[0], 'clear');
 });
+
+test('reject ambiguous credentials and report persistent restoration failures', async () => {
+  const conflicting = { ...proxy, id: 'b', username: 'other' };
+  const result = await save({ ...stored[STORAGE_KEY], proxies: [proxy, conflicting] });
+  assert.match(result.error, /认证信息/);
+  const auth = url => new Promise(resolve => chrome.webRequest.onAuthRequired.fire({
+    isProxy: true, challenger: proxy, requestId: url, url
+  }, resolve));
+  globalThis.fetch = async url => {
+    assert.equal((await auth(url)).authCredentials.username, 'other');
+    assert.deepEqual(await auth('https://unrelated.example'), {});
+    return { ok: true, json: async () => ({ ip: '192.0.2.1' }) };
+  };
+  fail = 'clear';
+  const response = await send({ type: 'test-proxy', proxy: conflicting });
+  assert.equal(response.ok, false);
+  assert.match(response.error, /恢复代理失败/);
+  fail = '';
+  assert.equal((await save(stored[STORAGE_KEY])).ok, true);
+  assert.deepEqual(await auth('https://unrelated.example'), {});
+});
+
+test('auth waits for cold startup and limits repeated challenges', async () => {
+  stored[STORAGE_KEY].enabled = true;
+  await import('../src/background.js?cold');
+  const auth = () => new Promise(resolve => chrome.webRequest.onAuthRequired.fire({
+    isProxy: true, challenger: proxy, requestId: 'cold'
+  }, resolve));
+  assert.equal((await auth()).authCredentials.username, 'user');
+  assert.equal((await auth()).authCredentials.password, 'pass');
+  assert.deepEqual(await auth(), { cancel: true });
+});
