@@ -152,6 +152,11 @@ async function testProxy(proxyInput) {
     throw new Error("代理配置无效，请检查 Host 和端口。");
   }
 
+  const storedConfig = await loadConfig();
+  if (!storedConfig.enabled) {
+    throw new Error("请先启用代理并保存，再测试，以免覆盖浏览器的代理设置。");
+  }
+
   const proxyValue = formatPacProxy(proxy);
   const testUrl = `${PROXY_TEST_URL}&mpr_cache=${encodeURIComponent(createTestToken())}`;
   const controller = new AbortController();
@@ -161,7 +166,7 @@ async function testProxy(proxyInput) {
   try {
     lastProxyError = null;
     activeTestUrl = testUrl;
-    await applyProxyTestConfig(proxy);
+    await applyProxyTestConfig(proxy, storedConfig);
 
     const response = await fetch(testUrl, {
       cache: "no-store",
@@ -203,29 +208,27 @@ async function testProxy(proxyInput) {
   }
 }
 
-async function applyProxyTestConfig(proxy) {
-  const storedConfig = await loadConfig();
-  const storedPacScript = storedConfig.enabled ? buildPacScript(storedConfig) : "";
+async function applyProxyTestConfig(proxy, storedConfig) {
+  const storedPacScript = buildPacScript(storedConfig);
   testCredentials = proxy;
   appliedProxyFingerprint = "";
   await setProxyConfig({
     mode: "pac_script",
     pacScript: {
-      data: buildProxyTestPacScript(proxy, storedConfig.enabled, storedPacScript),
-      mandatory: storedConfig.enabled && storedConfig.strictMode
+      data: buildProxyTestPacScript(proxy, storedPacScript),
+      mandatory: storedConfig.strictMode
     }
   });
   appliedProxyFingerprint = "";
   updateBadge(true, "T");
 }
 
-function buildProxyTestPacScript(proxy, shouldUseStoredPac, storedPacScript) {
+function buildProxyTestPacScript(proxy, storedPacScript) {
   const proxyValue = formatPacProxy(proxy);
   const testHost = escapePacString(PROXY_TEST_HOST);
-  const fallbackScript = shouldUseStoredPac ? renameStoredFindProxyForURL(storedPacScript) : "";
-  const fallbackCall = shouldUseStoredPac ? "  return StoredFindProxyForURL(url, host);" : '  return "DIRECT";';
+  const fallbackScript = renameStoredFindProxyForURL(storedPacScript);
 
-  return `${fallbackScript}\n\nfunction FindProxyForURL(url, host) {\n  if (String(host || "").toLowerCase() === "${testHost}") {\n    return "${escapePacString(proxyValue)}";\n  }\n\n${fallbackCall}\n}\n`;
+  return `${fallbackScript}\n\nfunction FindProxyForURL(url, host) {\n  if (String(host || "").toLowerCase() === "${testHost}") {\n    return "${escapePacString(proxyValue)}";\n  }\n\n  return StoredFindProxyForURL(url, host);\n}\n`;
 }
 
 function createTestToken() {

@@ -50,18 +50,23 @@ test('reject ambiguous credentials and report persistent restoration failures', 
   const auth = url => new Promise(resolve => chrome.webRequest.onAuthRequired.fire({
     isProxy: true, challenger: proxy, requestId: url, url
   }, resolve));
+  const count = calls.length;
+  const blocked = await send({ type: 'test-proxy', proxy: conflicting });
+  assert.match(blocked.error, /请先启用代理/);
+  assert.equal(calls.length, count);
+  assert.equal((await save({ ...stored[STORAGE_KEY], enabled: true })).ok, true);
   globalThis.fetch = async url => {
     assert.equal((await auth(url)).authCredentials.username, 'other');
-    assert.deepEqual(await auth('https://unrelated.example'), {});
+    assert.equal((await auth('https://unrelated.example')).authCredentials.username, 'user');
+    fail = 'set';
     return { ok: true, json: async () => ({ ip: '192.0.2.1' }) };
   };
-  fail = 'clear';
   const response = await send({ type: 'test-proxy', proxy: conflicting });
   assert.equal(response.ok, false);
   assert.match(response.error, /恢复代理失败/);
   fail = '';
   assert.equal((await save(stored[STORAGE_KEY])).ok, true);
-  assert.deepEqual(await auth('https://unrelated.example'), {});
+  assert.equal((await auth('https://unrelated.example')).authCredentials.username, 'user');
 });
 
 test('auth waits for cold startup and limits repeated challenges', async () => {
@@ -94,4 +99,16 @@ test('strict PAC, password opt-in and one-step restore preserve prior settings',
   assert.equal(restored.ok, true);
   assert.equal(calls.at(-1)[1].value.pacScript.mandatory, false);
   assert.equal(stored[BACKUP_KEY].strictMode, true);
+});
+
+test('legacy credential conflicts allow only unchanged shutdown', async () => {
+  const { loadConfig } = await import('../src/shared/config.js');
+  stored[STORAGE_KEY] = { ...config, proxies: [proxy, { ...proxy, id: 'b', username: 'other' }] };
+  const disabled = { ...await loadConfig(), enabled: false };
+  assert.equal((await save({ ...disabled, strictMode: true })).ok, false);
+  const result = await save(disabled);
+  assert.equal(result.ok, true);
+  assert.equal(calls.at(-1)[0], 'clear');
+  assert.deepEqual(result.config.proxies, disabled.proxies);
+  assert.match((await save({ ...result.config, enabled: true })).error, /认证信息/);
 });

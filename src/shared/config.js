@@ -255,7 +255,13 @@ export async function commitConfig(config, apply) {
   if (config.revision !== previous.revision) {
     throw new Error("其他页面已更新配置，请先导出当前编辑，再刷新页面");
   }
-  const validation = validateConfig(config);
+  // A legacy configuration may fail new validation. Only allow switching it off unchanged.
+  const disabled = { ...previous, enabled: false };
+  const disableOnly = previous.enabled && config.enabled === false &&
+    JSON.stringify(config) === JSON.stringify(disabled);
+  const validation = disableOnly
+    ? { ok: true, config: normalizeConfig(disabled) }
+    : validateConfig(config);
   if (!validation.ok) {
     throw new Error(validation.errors.join("\n"));
   }
