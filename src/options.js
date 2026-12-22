@@ -3,7 +3,8 @@ import {
   createId,
   DEFAULT_CONFIG,
   loadConfig,
-  normalizeConfig,
+  BACKUP_KEY,
+  exportConfig,
   splitDomainPatterns,
   normalizeProxy,
   saveConfig,
@@ -16,6 +17,8 @@ const state = {
 };
 
 const elements = {
+  strictMode: document.querySelector("#strict-mode"),
+  passwords: document.querySelector("#include-passwords"),
   enabled: document.querySelector("#enabled"),
   globalProxyEnabled: document.querySelector("#global-proxy-enabled"),
   globalProxyId: document.querySelector("#global-proxy-id"),
@@ -84,29 +87,42 @@ document.querySelector("#export-config").addEventListener("click", () => {
     showStatus(validation.errors.join("；"), "error");
     return;
   }
-  elements.configJson.value = JSON.stringify(normalizeConfig(validation.config), null, 2);
+  elements.configJson.value = exportConfig(validation.config, elements.passwords.checked);
+  elements.passwords.checked = false;
   showStatus("配置已导出到文本框。", "success");
 });
 
 document.querySelector("#import-config").addEventListener("click", () => {
   try {
     const parsed = JSON.parse(elements.configJson.value);
-    const validation = validateConfig(parsed);
-    if (!validation.ok) {
-      showStatus(validation.errors.join("；"), "error");
-      return;
-    }
-    syncFromDom();
-    const counts = (c) => c.proxies.length + " 个代理、" + c.rules.length + " 条规则";
-    if ((state.config.proxies.length || state.config.rules.length) &&
-        !confirm("替换当前表单？" + counts(state.config) + " → " + counts(validation.config))) return;
-    state.config = { ...validation.config, revision: state.config.revision };
-    render();
-    showStatus("已导入，点击保存后生效。", "success");
+    previewImport(parsed);
   } catch (error) {
     showStatus(`JSON 无法解析：${error.message}`, "error");
   }
 });
+
+document.querySelector("#restore-config").addEventListener("click", async () => {
+  try {
+    const result = await chrome.storage.local.get(BACKUP_KEY);
+    if (!result[BACKUP_KEY]) return showStatus("暂无上一版配置。", "error");
+    previewImport(result[BACKUP_KEY]);
+  } catch (error) {
+    showStatus("读取备份失败：" + error.message, "error");
+  }
+});
+
+function previewImport(parsed) {
+  const validation = validateConfig(parsed);
+  if (!validation.ok) return showStatus(validation.errors.join("；"), "error");
+  syncFromDom();
+  const counts = (c) => c.proxies.length + " 个代理、" + c.rules.length + " 条规则";
+  const missing = parsed.proxies.some((proxy) => !Object.hasOwn(proxy, "password"));
+  const warning = missing ? "\n缺少密码的代理将使用空密码，请在保存前补填。" : "";
+  if (!confirm("替换当前表单？" + counts(state.config) + " → " + counts(validation.config) + warning)) return;
+  state.config = { ...validation.config, revision: state.config.revision };
+  render();
+  showStatus("已载入，点击保存后生效。" + warning, "success");
+}
 
 document.querySelector("#test-rule").addEventListener("click", () => {
   syncFromDom();
@@ -171,6 +187,7 @@ async function init() {
 }
 
 function render() {
+  elements.strictMode.checked = state.config.strictMode;
   elements.enabled.checked = state.config.enabled;
   renderProxies();
   renderRules();
@@ -258,6 +275,7 @@ function renderGlobalProxy() {
 }
 
 function syncFromDom() {
+  state.config.strictMode = elements.strictMode.checked;
   state.config.enabled = elements.enabled.checked;
   state.config.globalProxyEnabled =
     elements.globalProxyEnabled.checked && Boolean(elements.globalProxyId.value);

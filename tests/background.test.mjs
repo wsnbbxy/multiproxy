@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { STORAGE_KEY } from '../src/shared/config.js';
+import { STORAGE_KEY, BACKUP_KEY, exportConfig } from '../src/shared/config.js';
 
 const event = () => ({ addListener(fn) { this.fire = fn; } });
 const calls = [];
@@ -13,10 +13,10 @@ const change = (method) => (params, done) => {
   delete chrome.runtime.lastError;
 };
 globalThis.chrome = {
-  runtime: { onMessage: event() },
+  runtime: { onMessage: event(), onStartup: event(), onInstalled: event() },
   storage: { local: {
     get: async () => structuredClone(stored),
-    set: async (data) => { stored = structuredClone(data); }
+    set: async (data) => { Object.assign(stored, structuredClone(data)); }
   } },
   proxy: { settings: { set: change('set'), clear: change('clear') }, onProxyError: event() },
   action: { setBadgeText() {}, setBadgeBackgroundColor() {} },
@@ -73,4 +73,25 @@ test('auth waits for cold startup and limits repeated challenges', async () => {
   assert.equal((await auth()).authCredentials.username, 'user');
   assert.equal((await auth()).authCredentials.password, 'pass');
   assert.deepEqual(await auth(), { cancel: true });
+});
+
+test('strict PAC, password opt-in and one-step restore preserve prior settings', async () => {
+  const before = stored[STORAGE_KEY];
+  const strict = await save({ ...before, strictMode: true });
+  assert.equal(strict.ok, true);
+  assert.equal(calls.at(-1)[1].value.pacScript.mandatory, true);
+  const backup = stored[BACKUP_KEY];
+  assert.equal(backup.strictMode, false);
+  assert.equal(backup.proxies[0].password, 'pass');
+  const safe = JSON.parse(exportConfig(strict.config));
+  assert.equal(safe.strictMode, true);
+  assert.ok(!('password' in safe.proxies[0]));
+  assert.ok(!('revision' in safe));
+  assert.equal(JSON.parse(exportConfig(strict.config, true)).proxies[0].password, 'pass');
+  const unchanged = await save(strict.config);
+  assert.deepEqual(stored[BACKUP_KEY], backup);
+  const restored = await save({ ...backup, revision: unchanged.config.revision });
+  assert.equal(restored.ok, true);
+  assert.equal(calls.at(-1)[1].value.pacScript.mandatory, false);
+  assert.equal(stored[BACKUP_KEY].strictMode, true);
 });

@@ -329,6 +329,19 @@ button:hover {
   min-height: 80px;
 }
 
-#rule-list input[data-field="comment"] {
+#rule-list textarea[data-field="comment"] {
   min-width: 180px;
+  font: inherit;
 }
+
+.strict-mode { padding: 18px 20px; }
+.strict-mode p { margin-top: 8px; }
+.password-option { grid-column: 1 / -1; font-size: 14px; }
+.tool-actions { flex-wrap: wrap; }
+#proxy-list select { min-width: 108px; }
+#proxy-list [data-field="port"] { min-width: 98px; }
+#proxy-list input[type="text"], #proxy-list input[type="password"] { min-width: 104px; }
+
+button { white-space: nowrap; }
+#status { overflow-wrap: anywhere; max-height: 20vh; overflow-y: auto; }
+#proxy-list input[data-field="host"] { min-width: 150px; }

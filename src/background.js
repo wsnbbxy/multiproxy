@@ -56,10 +56,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 chrome.webRequest.onAuthRequired.addListener(
   (details, callback) => {
     if (!details.isProxy) return callback({});
-    ready.then(
-      () => handleAuthRequired(details, callback),
-      () => handleAuthRequired(details, callback)
-    );
+    ready.then(() => handleAuthRequired(details, callback));
   },
   { urls: ["<all_urls>"] },
   ["asyncBlocking"]
@@ -79,8 +76,16 @@ chrome.webRequest.onErrorOccurred.addListener(
   { urls: ["<all_urls>"] }
 );
 
-const ready = enqueue(applyStoredConfig);
-ready.catch((error) => console.error("Failed to initialize proxy", error));
+function initialize() {
+  return enqueue(applyStoredConfig).catch((error) => {
+    updateBadge(false, "!");
+    console.error("Failed to initialize proxy", error);
+  });
+}
+
+chrome.runtime.onStartup.addListener(initialize);
+chrome.runtime.onInstalled.addListener(initialize);
+const ready = initialize();
 
 async function applyStoredConfig() {
   await applyConfig(await loadConfig());
@@ -127,7 +132,7 @@ function buildProxyConfig(config) {
     mode: "pac_script",
     pacScript: {
       data: buildPacScript(config),
-      mandatory: false
+      mandatory: config.strictMode
     }
   };
 }
@@ -207,7 +212,7 @@ async function applyProxyTestConfig(proxy) {
     mode: "pac_script",
     pacScript: {
       data: buildProxyTestPacScript(proxy, storedConfig.enabled, storedPacScript),
-      mandatory: false
+      mandatory: storedConfig.enabled && storedConfig.strictMode
     }
   });
   appliedProxyFingerprint = "";

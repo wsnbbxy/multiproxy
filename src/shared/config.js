@@ -1,7 +1,10 @@
 export const STORAGE_KEY = "multiProxyRouterConfig";
 
+export const BACKUP_KEY = STORAGE_KEY + "Backup";
+
 export const DEFAULT_CONFIG = Object.freeze({
   enabled: false,
+  strictMode: false,
   globalProxyEnabled: false,
   globalProxyId: "",
   proxies: [],
@@ -34,6 +37,7 @@ export function normalizeConfig(input) {
 
   return {
     enabled: Boolean(source.enabled),
+    strictMode: source.strictMode === true,
     globalProxyEnabled: Boolean(source.globalProxyEnabled) && hasGlobalProxy,
     globalProxyId: hasGlobalProxy ? globalProxyId : "",
     proxies,
@@ -67,13 +71,14 @@ export function normalizeProxy(proxy) {
   };
 }
 
-export function normalizeRule(rule) {
+export function normalizeRule(rule, reportInvalid = () => {}) {
   if (!rule || typeof rule !== "object") {
     return null;
   }
 
   const id = cleanText(rule.id) || createId("rule");
   const { patterns, invalid } = parseRulePatterns(rule);
+  invalid.forEach(reportInvalid);
   const proxyId = cleanText(rule.proxyId);
 
   if (!patterns.length || invalid.length || !proxyId) {
@@ -99,7 +104,7 @@ function parseRulePatterns(rule) {
     ? rule.patterns
     : [rule.pattern];
   const entries = Array.isArray(value) ? value : [value];
-  const patterns = [];
+  const patterns = new Set();
   const invalid = [];
   for (const entry of entries) {
     if (typeof entry !== "string") {
@@ -109,10 +114,10 @@ function parseRulePatterns(rule) {
     for (const item of splitDomainPatterns(entry)) {
       const pattern = normalizeDomainPattern(item);
       if (!pattern) invalid.push(item);
-      else if (!patterns.includes(pattern)) patterns.push(pattern);
+      else patterns.add(pattern);
     }
   }
-  return { patterns, invalid };
+  return { patterns: [...patterns], invalid };
 }
 
 export function addDomainRule(config, pattern, proxyId) {
@@ -173,11 +178,11 @@ export function validateConfig(config) {
   const knownProxyIds = new Set(proxies.filter(Boolean).map((proxy) => proxy.id));
   const rawGlobalProxyId = cleanText(source.globalProxyId);
   const rules = rawRules.map((rule, index) => {
-    if (rule && typeof rule === "object") {
-      const { invalid } = parseRulePatterns(rule);
-      invalid.forEach((value) => errors.push(`第 ${index + 1} 条规则包含无效域名：${value}`));
-    }
-    const normalized = normalizeRule(rule);
+    const before = errors.length;
+    const normalized = normalizeRule(rule, (value) => {
+      errors.push('第 ' + (index + 1) + ' 条规则包含无效域名：' + value);
+    });
+    if (errors.length !== before) return null;
     if (!normalized) {
       errors.push(`第 ${index + 1} 条规则缺少有效的域名或代理`);
       return null;
@@ -189,6 +194,7 @@ export function validateConfig(config) {
   });
   const normalized = {
     enabled: Boolean(source.enabled),
+    strictMode: source.strictMode === true,
     globalProxyEnabled: Boolean(source.globalProxyEnabled) && knownProxyIds.has(rawGlobalProxyId),
     globalProxyId: knownProxyIds.has(rawGlobalProxyId) ? rawGlobalProxyId : "",
     proxies: proxies.filter(Boolean),
@@ -256,7 +262,12 @@ export async function commitConfig(config, apply) {
   const next = { ...validation.config, revision: previous.revision + 1 };
   await apply(next);
   try {
-    await chrome.storage.local.set({ [STORAGE_KEY]: next });
+    const changes = { [STORAGE_KEY]: next };
+    const { revision, ...snapshot } = previous;
+    if (JSON.stringify(snapshot) !== JSON.stringify(validation.config)) {
+      changes[BACKUP_KEY] = snapshot;
+    }
+    await chrome.storage.local.set(changes);
   } catch (error) {
     await apply(previous);
     throw error;
@@ -280,4 +291,12 @@ function isValidDomain(value) {
     return false;
   }
   return /^[a-z0-9-]+(\.[a-z0-9-]+)*$/i.test(value);
+}
+
+export function exportConfig(config, includePasswords = false) {
+  const result = normalizeConfig(config);
+  if (!includePasswords) {
+    for (const proxy of result.proxies) delete proxy.password;
+  }
+  return JSON.stringify(result, null, 2);
 }

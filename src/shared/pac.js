@@ -42,22 +42,20 @@ export function getRuleScore(pattern) {
 export function findProxyForHost(config, host) {
   const normalizedHost = String(host || "").trim().toLowerCase();
   const proxiesById = new Map(config.proxies.map((proxy) => [proxy.id, proxy]));
-  const rules = config.rules
-    .filter((rule) => rule.enabled && proxiesById.has(rule.proxyId))
-    .flatMap((rule) => rule.patterns.map((pattern) => ({ rule, pattern })))
-    .sort((left, right) => getRuleScore(right.pattern) - getRuleScore(left.pattern));
-
-  for (const { rule, pattern } of rules) {
-    const exact = !pattern.startsWith("*.");
-    if (matchesHost(normalizedHost, pattern, exact)) {
-      return {
-        rule,
-        matchedPattern: pattern,
-        proxy: proxiesById.get(rule.proxyId),
-        pacValue: formatPacProxy(proxiesById.get(rule.proxyId))
-      };
+  let best = null;
+  let score = -1;
+  for (const rule of config.rules) {
+    if (!rule.enabled || !proxiesById.has(rule.proxyId)) continue;
+    for (const pattern of rule.patterns) {
+      if (!matchesHost(normalizedHost, pattern, !pattern.startsWith("*."))) continue;
+      const candidate = getRuleScore(pattern);
+      if (candidate <= score) continue;
+      score = candidate;
+      const proxy = proxiesById.get(rule.proxyId);
+      best = { rule, matchedPattern: pattern, proxy, pacValue: formatPacProxy(proxy) };
     }
   }
+  if (best) return best;
 
   if (config.globalProxyEnabled && proxiesById.has(config.globalProxyId)) {
     const proxy = proxiesById.get(config.globalProxyId);
