@@ -1,3 +1,5 @@
+import { addDomainRule } from "./config.js";
+
 const PAC_SCHEME = {
   http: "PROXY",
   https: "HTTPS",
@@ -40,22 +42,20 @@ export function getRuleScore(pattern) {
 export function findProxyForHost(config, host) {
   const normalizedHost = String(host || "").trim().toLowerCase();
   const proxiesById = new Map(config.proxies.map((proxy) => [proxy.id, proxy]));
-  const rules = config.rules
-    .filter((rule) => rule.enabled && proxiesById.has(rule.proxyId))
-    .flatMap((rule) => rule.patterns.map((pattern) => ({ rule, pattern })))
-    .sort((left, right) => getRuleScore(right.pattern) - getRuleScore(left.pattern));
-
-  for (const { rule, pattern } of rules) {
-    const exact = !pattern.startsWith("*.");
-    if (matchesHost(normalizedHost, pattern, exact)) {
-      return {
-        rule,
-        matchedPattern: pattern,
-        proxy: proxiesById.get(rule.proxyId),
-        pacValue: formatPacProxy(proxiesById.get(rule.proxyId))
-      };
+  let best = null;
+  let score = -1;
+  for (const rule of config.rules) {
+    if (!rule.enabled || !proxiesById.has(rule.proxyId)) continue;
+    for (const pattern of rule.patterns) {
+      if (!matchesHost(normalizedHost, pattern, !pattern.startsWith("*."))) continue;
+      const candidate = getRuleScore(pattern);
+      if (candidate <= score) continue;
+      score = candidate;
+      const proxy = proxiesById.get(rule.proxyId);
+      best = { rule, matchedPattern: pattern, proxy, pacValue: formatPacProxy(proxy) };
     }
   }
+  if (best) return best;
 
   if (config.globalProxyEnabled && proxiesById.has(config.globalProxyId)) {
     const proxy = proxiesById.get(config.globalProxyId);
@@ -77,4 +77,24 @@ function matchesHost(host, pattern, exact) {
 
   const suffix = pattern.slice(2);
   return host === suffix || host.endsWith(`.${suffix}`);
+}
+
+export function addCurrentDomain(config, host, wildcard, proxyId) {
+  const base = wildcard.slice(2);
+  const hasPattern = (value) => config.rules.some((rule) => rule.patterns.includes(value));
+  const match = findProxyForHost(config, host)?.matchedPattern;
+  let pattern = wildcard;
+  if (match === host || match === base || match === "*." + host) {
+    pattern = match;
+  } else if (match && !match.startsWith("*.")) {
+    // A parent exact rule outranks every wildcard.
+    pattern = base;
+  } else if (!hasPattern(wildcard) && hasPattern(base)) {
+    pattern = base;
+  }
+  addDomainRule(config, pattern, proxyId);
+  if (findProxyForHost(config, host)?.proxy.id !== proxyId) {
+    throw new Error("当前网站存在冲突规则，请在选项页调整");
+  }
+  return pattern;
 }

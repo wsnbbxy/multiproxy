@@ -6,7 +6,7 @@ Chrome Manifest V3 extension for routing different domains through different pro
 
 - Multiple HTTP, HTTPS, SOCKS4, and SOCKS5 proxy profiles
 - Domain wildcard rules such as `github.com` and `*.google.com`
-- PAC-script based routing with unmatched domains going `DIRECT`
+- PAC-script based routing with optional global fallback
 - Proxy username/password support through `webRequest.onAuthRequired`
 - Options page for full management
 - Popup for quick enable/disable and status
@@ -17,7 +17,7 @@ Chrome Manifest V3 extension for routing different domains through different pro
 1. Open `chrome://extensions`.
 2. Enable Developer mode.
 3. Click Load unpacked.
-4. Select this folder: `/Users/xiayang/chrome_proxy`.
+4. Select the project folder containing manifest.json.
 
 ## Usage
 
@@ -69,3 +69,17 @@ Run regression tests with Node.js 22.18+:
 ```sh
 node --test tests/*.test.mjs
 ```
+
+## Routing and recovery (1.3.0)
+
+- Turning the extension off releases its proxy settings so Chrome can use the
+  underlying browser or system settings. Strict mode is off by default. When
+  enabled, Chrome must use the PAC script or fail if the script is unavailable.
+  Unmatched hosts can still go DIRECT unless global fallback is enabled.
+- Export omits passwords by default. Opt in for each plaintext export if needed.
+  On import, missing passwords become empty. Re-enter them before saving.
+- A changed save keeps one previous configuration in local extension storage,
+  including unencrypted credentials. Restore loads it into the form. Review it
+  before saving. Saving the restored version swaps the two versions.
+- Saves from stale pages are rejected. Export unsaved edits before refreshing.
+  Profiles sharing a host and port must use the same credentials.

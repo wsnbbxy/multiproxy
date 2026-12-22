@@ -1,4 +1,5 @@
-import { addDomainRule, loadConfig, normalizeDomainPattern, saveConfig } from "./shared/config.js";
+import { addCurrentDomain } from "./shared/pac.js";
+import { STORAGE_KEY, loadConfig, normalizeDomainPattern, saveConfig } from "./shared/config.js";
 
 let config = null;
 let isSaving = false;
@@ -67,11 +68,11 @@ addCurrent.addEventListener("click", async () => {
       throw new Error("请先添加一个代理。");
     }
     const nextConfig = structuredClone(config);
-    const pattern = await getCurrentTabPattern();
-    addDomainRule(nextConfig, pattern, proxyId);
+    const { host, pattern } = await getCurrentTabPattern();
+    const applied = addCurrentDomain(nextConfig, host, pattern, proxyId);
 
     config = await saveConfig(nextConfig);
-    status.textContent = `已添加规则 ${pattern}。`;
+    status.textContent = `已添加规则 ${applied}。`;
   } catch (error) {
     status.textContent = error.message;
   } finally {
@@ -79,6 +80,9 @@ addCurrent.addEventListener("click", async () => {
   }
 });
 
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes[STORAGE_KEY] && !isSaving) init();
+});
 updateControlAvailability();
 init();
 
@@ -179,7 +183,7 @@ async function getCurrentTabPattern() {
     throw new Error("当前网页域名无法生成通配规则。");
   }
 
-  return pattern;
+  return { host: normalizeDomainPattern(url.hostname), pattern };
 }
 
 function queryActiveTabs() {
@@ -205,7 +209,7 @@ function getGlobalProxy() {
 
 function getStateText(globalProxy) {
   if (!config.enabled) {
-    return "当前所有流量直连";
+    return "代理已关闭，沿用浏览器设置";
   }
   if (config.globalProxyEnabled && globalProxy) {
     return "当前按规则分流，未命中走全局代理";

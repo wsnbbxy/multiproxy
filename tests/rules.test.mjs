@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { normalizeConfig, validateConfig, saveConfig, loadConfig, splitDomainPatterns, addDomainRule } from '../src/shared/config.js';
-import { buildPacScript, findProxyForHost } from '../src/shared/pac.js';
+import { normalizeConfig, validateConfig, commitConfig, loadConfig, splitDomainPatterns, addDomainRule } from '../src/shared/config.js';
+import { addCurrentDomain, buildPacScript, findProxyForHost } from '../src/shared/pac.js';
 
 const proxies = [
   { id: 'a', name: 'A', scheme: 'http', host: 'localhost', port: 8080 },
@@ -44,11 +44,11 @@ test('export/import/save/load preserves domains and exact comment text', async (
   const exported = JSON.stringify(normalizeConfig(validateConfig(source).config));
   const imported = validateConfig(JSON.parse(exported));
   assert.equal(imported.ok, true);
-  await saveConfig(imported.config);
-  assert.deepEqual(await loadConfig(), normalizeConfig(source));
+  await commitConfig({ ...imported.config, revision: 0 }, async () => {});
+  assert.deepEqual(await loadConfig(), { ...normalizeConfig(source), revision: 1 });
   assert.equal(JSON.parse(exported).rules[1].comment, '');
   const before = structuredClone(stored);
-  await assert.rejects(saveConfig(config([rule(['valid.com', '*'])])));
+  await assert.rejects(commitConfig({ ...config([rule(['valid.com', '*'])]), revision: 1 }, async () => {}));
   assert.deepEqual(stored, before);
 });
 
@@ -113,4 +113,19 @@ test('quick add updates a single-domain rule or creates a new rule', () => {
   assert.equal(source.rules.length, 2);
   assert.deepEqual(source.rules[1].patterns, ['new.com']);
   assert.equal(source.rules[1].comment, '');
+});
+
+test('quick add honors exact and parent rules for the actual tab', () => {
+  for (const pattern of ['example.com', 'www.example.com', 'com', '*.www.example.com']) {
+    const source = config([rule([pattern, 'other.org'])]);
+    addCurrentDomain(source, 'www.example.com', '*.example.com', 'b');
+    assert.equal(findProxyForHost(source, 'www.example.com').proxy.id, 'b');
+    assert.equal(findProxyForHost(source, 'other.org').proxy.id, 'a');
+  }
+});
+
+test('reject malformed imports and duplicate rule IDs', () => {
+  for (const value of [{}, null, { proxies, rules: {} }, config([rule(['a.com']), rule(['b.com'])])]) {
+    assert.equal(validateConfig(value).ok, false);
+  }
 });

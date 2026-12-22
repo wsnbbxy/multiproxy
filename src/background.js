@@ -1,4 +1,4 @@
-import { loadConfig, normalizeProxy, STORAGE_KEY } from "./shared/config.js";
+import { loadConfig, normalizeProxy, commitConfig } from "./shared/config.js";
 import { buildPacScript, formatPacProxy } from "./shared/pac.js";
 
 const AUTH_RETRY_LIMIT = 2;
@@ -8,25 +8,16 @@ const PROXY_TEST_TIMEOUT_MS = 8000;
 const authAttempts = new Map();
 let activeConfig = null;
 let appliedProxyFingerprint = "";
-let proxyTestInProgress = false;
+let testCredentials = null;
+let activeTestUrl = null;
 let lastProxyError = null;
 
-chrome.runtime.onInstalled.addListener(() => {
-  applyStoredConfig();
-});
-
-chrome.runtime.onStartup.addListener(() => {
-  applyStoredConfig();
-});
-
-chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName === "local" && changes[STORAGE_KEY]) {
-    if (proxyTestInProgress) {
-      return;
-    }
-    applyStoredConfig();
-  }
-});
+let pending = Promise.resolve();
+function enqueue(task) {
+  const result = pending.then(task);
+  pending = result.catch(() => {});
+  return result;
+}
 
 chrome.proxy.onProxyError.addListener((details) => {
   lastProxyError = details;
@@ -34,11 +25,18 @@ chrome.proxy.onProxyError.addListener((details) => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "save-config") {
+    enqueue(() => commitConfig(message.config, applyConfig)).then(
+      (config) => sendResponse({ ok: true, config }),
+      (error) => sendResponse({ ok: false, error: error.message })
+    );
+    return true;
+  }
   if (message?.type !== "test-proxy") {
     return false;
   }
 
-  testProxy(message.proxy)
+  enqueue(() => testProxy(message.proxy))
     .then((result) => {
       sendResponse({ ok: true, ...result });
     })
@@ -57,7 +55,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 chrome.webRequest.onAuthRequired.addListener(
   (details, callback) => {
-    handleAuthRequired(details, callback);
+    if (!details.isProxy) return callback({});
+    ready.then(() => handleAuthRequired(details, callback));
   },
   { urls: ["<all_urls>"] },
   ["asyncBlocking"]
@@ -77,49 +76,63 @@ chrome.webRequest.onErrorOccurred.addListener(
   { urls: ["<all_urls>"] }
 );
 
-applyStoredConfig();
+function initialize() {
+  return enqueue(applyStoredConfig).catch((error) => {
+    updateBadge(false, "!");
+    console.error("Failed to initialize proxy", error);
+  });
+}
+
+chrome.runtime.onStartup.addListener(initialize);
+chrome.runtime.onInstalled.addListener(initialize);
+const ready = initialize();
 
 async function applyStoredConfig() {
-  try {
-    activeConfig = await loadConfig();
-    const proxyConfig = buildProxyConfig(activeConfig);
-    const fingerprint = getProxyConfigFingerprint(proxyConfig);
+  await applyConfig(await loadConfig());
+}
 
+async function applyConfig(config) {
+  const value = buildProxyConfig(config);
+  const fingerprint = getProxyConfigFingerprint(value);
+  try {
     if (fingerprint !== appliedProxyFingerprint) {
-      await setProxyConfig(proxyConfig);
+      await setProxyConfig(value);
       appliedProxyFingerprint = fingerprint;
     }
-
-    updateBadge(activeConfig.enabled);
+    activeConfig = config;
+    updateBadge(config.enabled);
   } catch (error) {
-    console.error("Failed to apply proxy config", error);
+    appliedProxyFingerprint = "";
     updateBadge(false, "!");
+    throw error;
   }
 }
 
 function setProxyConfig(value) {
   return new Promise((resolve, reject) => {
-    chrome.proxy.settings.set({ value, scope: "regular" }, () => {
+    const done = () => {
       const error = chrome.runtime.lastError;
       if (error) {
         reject(new Error(error.message));
         return;
       }
       resolve();
-    });
+    };
+    if (value) chrome.proxy.settings.set({ value, scope: "regular" }, done);
+    else chrome.proxy.settings.clear({ scope: "regular" }, done);
   });
 }
 
 function buildProxyConfig(config) {
   if (!config.enabled) {
-    return { mode: "direct" };
+    return null;
   }
 
   return {
     mode: "pac_script",
     pacScript: {
       data: buildPacScript(config),
-      mandatory: false
+      mandatory: config.strictMode
     }
   };
 }
@@ -134,16 +147,16 @@ function updateBadge(enabled, text) {
 }
 
 async function testProxy(proxyInput) {
-  if (proxyTestInProgress) {
-    throw new Error("已有测试正在进行，请稍后再试。");
-  }
-
   const proxy = normalizeProxy(proxyInput);
   if (!proxy) {
     throw new Error("代理配置无效，请检查 Host 和端口。");
   }
 
-  proxyTestInProgress = true;
+  const storedConfig = await loadConfig();
+  if (!storedConfig.enabled) {
+    throw new Error("请先启用代理并保存，再测试，以免覆盖浏览器的代理设置。");
+  }
+
   const proxyValue = formatPacProxy(proxy);
   const testUrl = `${PROXY_TEST_URL}&mpr_cache=${encodeURIComponent(createTestToken())}`;
   const controller = new AbortController();
@@ -152,7 +165,8 @@ async function testProxy(proxyInput) {
 
   try {
     lastProxyError = null;
-    await applyProxyTestConfig(proxy);
+    activeTestUrl = testUrl;
+    await applyProxyTestConfig(proxy, storedConfig);
 
     const response = await fetch(testUrl, {
       cache: "no-store",
@@ -180,50 +194,41 @@ async function testProxy(proxyInput) {
     throw testError;
   } finally {
     clearTimeout(timeoutId);
+    testCredentials = null;
+    activeTestUrl = null;
     try {
       await applyStoredConfig();
-    } finally {
-      proxyTestInProgress = false;
+    } catch (error) {
+      try {
+        await applyStoredConfig();
+      } catch (retryError) {
+        throw new Error("测试结束后恢复代理失败，请重新保存配置：" + retryError.message);
+      }
     }
   }
 }
 
-async function applyProxyTestConfig(proxy) {
-  const storedConfig = await loadConfig();
-  const storedPacScript = storedConfig.enabled ? buildPacScript(storedConfig) : "";
-  activeConfig = {
-    ...storedConfig,
-    enabled: true,
-    proxies: upsertProxy(storedConfig.proxies, proxy)
-  };
-
+async function applyProxyTestConfig(proxy, storedConfig) {
+  const storedPacScript = buildPacScript(storedConfig);
+  testCredentials = proxy;
+  appliedProxyFingerprint = "";
   await setProxyConfig({
     mode: "pac_script",
     pacScript: {
-      data: buildProxyTestPacScript(proxy, storedConfig.enabled, storedPacScript),
-      mandatory: false
+      data: buildProxyTestPacScript(proxy, storedPacScript),
+      mandatory: storedConfig.strictMode
     }
   });
   appliedProxyFingerprint = "";
   updateBadge(true, "T");
 }
 
-function buildProxyTestPacScript(proxy, shouldUseStoredPac, storedPacScript) {
+function buildProxyTestPacScript(proxy, storedPacScript) {
   const proxyValue = formatPacProxy(proxy);
   const testHost = escapePacString(PROXY_TEST_HOST);
-  const fallbackScript = shouldUseStoredPac ? renameStoredFindProxyForURL(storedPacScript) : "";
-  const fallbackCall = shouldUseStoredPac ? "  return StoredFindProxyForURL(url, host);" : '  return "DIRECT";';
+  const fallbackScript = renameStoredFindProxyForURL(storedPacScript);
 
-  return `${fallbackScript}\n\nfunction FindProxyForURL(url, host) {\n  if (String(host || "").toLowerCase() === "${testHost}") {\n    return "${escapePacString(proxyValue)}";\n  }\n\n${fallbackCall}\n}\n`;
-}
-
-function upsertProxy(proxies, proxy) {
-  const withoutProxy = proxies.filter((item) => {
-    const sameId = item.id === proxy.id;
-    const sameEndpoint = item.host === proxy.host && Number(item.port) === Number(proxy.port);
-    return !sameId && !sameEndpoint;
-  });
-  return [proxy, ...withoutProxy];
+  return `${fallbackScript}\n\nfunction FindProxyForURL(url, host) {\n  if (String(host || "").toLowerCase() === "${testHost}") {\n    return "${escapePacString(proxyValue)}";\n  }\n\n  return StoredFindProxyForURL(url, host);\n}\n`;
 }
 
 function createTestToken() {
@@ -246,13 +251,20 @@ function escapePacString(value) {
 }
 
 function handleAuthRequired(details, callback) {
-  if (!details.isProxy || !activeConfig || !activeConfig.enabled) {
-    callback({});
-    return;
-  }
-
   const challenger = details.challenger || {};
-  const proxy = findProxyForChallenge(challenger.host, challenger.port);
+  const host = String(challenger.host || "").toLowerCase();
+  const matches = (proxy) => proxy.host === host && proxy.port === Number(challenger.port);
+  const isTest = testCredentials && details.url === activeTestUrl;
+  let proxy;
+  if (isTest && matches(testCredentials)) {
+    proxy = testCredentials;
+  } else if (activeConfig?.enabled) {
+    const candidates = activeConfig.proxies.filter(matches);
+    proxy = candidates[0];
+    if (candidates.some((item) => item.username !== proxy.username || item.password !== proxy.password)) {
+      return callback({});
+    }
+  }
 
   if (!proxy || !proxy.username) {
     callback({});
@@ -274,15 +286,6 @@ function handleAuthRequired(details, callback) {
       username: proxy.username,
       password: proxy.password || ""
     }
-  });
-}
-
-function findProxyForChallenge(host, port) {
-  const normalizedHost = String(host || "").toLowerCase();
-  const normalizedPort = Number(port);
-
-  return activeConfig.proxies.find((proxy) => {
-    return proxy.host === normalizedHost && Number(proxy.port) === normalizedPort;
   });
 }
 
