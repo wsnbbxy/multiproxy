@@ -1,4 +1,5 @@
 import {
+  STORAGE_KEY,
   createId,
   DEFAULT_CONFIG,
   loadConfig,
@@ -65,12 +66,14 @@ document.querySelector("#save").addEventListener("click", async () => {
   }
 
   try {
-    await saveConfig(validation.config);
-    state.config = validation.config;
+    document.querySelector("main").inert = true;
+    state.config = await saveConfig({ ...validation.config, revision: state.config.revision });
     render();
     showStatus("已保存并应用。", "success");
   } catch (error) {
     showStatus(`保存失败：${error.message}`, "error");
+  } finally {
+    document.querySelector("main").inert = false;
   }
 });
 
@@ -93,7 +96,11 @@ document.querySelector("#import-config").addEventListener("click", () => {
       showStatus(validation.errors.join("；"), "error");
       return;
     }
-    state.config = validation.config;
+    syncFromDom();
+    const counts = (c) => c.proxies.length + " 个代理、" + c.rules.length + " 条规则";
+    if ((state.config.proxies.length || state.config.rules.length) &&
+        !confirm("替换当前表单？" + counts(state.config) + " → " + counts(validation.config))) return;
+    state.config = { ...validation.config, revision: state.config.revision };
     render();
     showStatus("已导入，点击保存后生效。", "success");
   } catch (error) {
@@ -143,6 +150,13 @@ elements.globalProxyEnabled.addEventListener("change", () => {
 
 elements.globalProxyId.addEventListener("change", () => {
   state.config.globalProxyId = elements.globalProxyId.value;
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes[STORAGE_KEY]?.newValue?.revision !== state.config.revision &&
+      changes[STORAGE_KEY] && !document.querySelector("main").inert) {
+    showStatus("配置已在其他页面更新，请先导出未保存的编辑，再刷新页面。", "error");
+  }
 });
 
 init();

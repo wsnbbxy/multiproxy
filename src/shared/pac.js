@@ -1,3 +1,5 @@
+import { addDomainRule } from "./config.js";
+
 const PAC_SCHEME = {
   http: "PROXY",
   https: "HTTPS",
@@ -77,4 +79,24 @@ function matchesHost(host, pattern, exact) {
 
   const suffix = pattern.slice(2);
   return host === suffix || host.endsWith(`.${suffix}`);
+}
+
+export function addCurrentDomain(config, host, wildcard, proxyId) {
+  const base = wildcard.slice(2);
+  const hasPattern = (value) => config.rules.some((rule) => rule.patterns.includes(value));
+  const match = findProxyForHost(config, host)?.matchedPattern;
+  let pattern = wildcard;
+  if (match === host || match === base || match === "*." + host) {
+    pattern = match;
+  } else if (match && !match.startsWith("*.")) {
+    // A parent exact rule outranks every wildcard.
+    pattern = base;
+  } else if (!hasPattern(wildcard) && hasPattern(base)) {
+    pattern = base;
+  }
+  addDomainRule(config, pattern, proxyId);
+  if (findProxyForHost(config, host)?.proxy.id !== proxyId) {
+    throw new Error("当前网站存在冲突规则，请在选项页调整");
+  }
+  return pattern;
 }

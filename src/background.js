@@ -1,4 +1,4 @@
-import { loadConfig, normalizeProxy, STORAGE_KEY } from "./shared/config.js";
+import { loadConfig, normalizeProxy, commitConfig } from "./shared/config.js";
 import { buildPacScript, formatPacProxy } from "./shared/pac.js";
 
 const AUTH_RETRY_LIMIT = 2;
@@ -11,22 +11,12 @@ let appliedProxyFingerprint = "";
 let proxyTestInProgress = false;
 let lastProxyError = null;
 
-chrome.runtime.onInstalled.addListener(() => {
-  applyStoredConfig();
-});
-
-chrome.runtime.onStartup.addListener(() => {
-  applyStoredConfig();
-});
-
-chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName === "local" && changes[STORAGE_KEY]) {
-    if (proxyTestInProgress) {
-      return;
-    }
-    applyStoredConfig();
-  }
-});
+let pending = Promise.resolve();
+function enqueue(task) {
+  const result = pending.then(task);
+  pending = result.catch(() => {});
+  return result;
+}
 
 chrome.proxy.onProxyError.addListener((details) => {
   lastProxyError = details;
@@ -34,11 +24,18 @@ chrome.proxy.onProxyError.addListener((details) => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "save-config") {
+    enqueue(() => commitConfig(message.config, applyConfig)).then(
+      (config) => sendResponse({ ok: true, config }),
+      (error) => sendResponse({ ok: false, error: error.message })
+    );
+    return true;
+  }
   if (message?.type !== "test-proxy") {
     return false;
   }
 
-  testProxy(message.proxy)
+  enqueue(() => testProxy(message.proxy))
     .then((result) => {
       sendResponse({ ok: true, ...result });
     })
@@ -77,42 +74,48 @@ chrome.webRequest.onErrorOccurred.addListener(
   { urls: ["<all_urls>"] }
 );
 
-applyStoredConfig();
+const ready = enqueue(applyStoredConfig);
+ready.catch((error) => console.error("Failed to initialize proxy", error));
 
 async function applyStoredConfig() {
-  try {
-    activeConfig = await loadConfig();
-    const proxyConfig = buildProxyConfig(activeConfig);
-    const fingerprint = getProxyConfigFingerprint(proxyConfig);
+  await applyConfig(await loadConfig());
+}
 
+async function applyConfig(config) {
+  const value = buildProxyConfig(config);
+  const fingerprint = getProxyConfigFingerprint(value);
+  try {
     if (fingerprint !== appliedProxyFingerprint) {
-      await setProxyConfig(proxyConfig);
+      await setProxyConfig(value);
       appliedProxyFingerprint = fingerprint;
     }
-
-    updateBadge(activeConfig.enabled);
+    activeConfig = config;
+    updateBadge(config.enabled);
   } catch (error) {
-    console.error("Failed to apply proxy config", error);
+    appliedProxyFingerprint = "";
     updateBadge(false, "!");
+    throw error;
   }
 }
 
 function setProxyConfig(value) {
   return new Promise((resolve, reject) => {
-    chrome.proxy.settings.set({ value, scope: "regular" }, () => {
+    const done = () => {
       const error = chrome.runtime.lastError;
       if (error) {
         reject(new Error(error.message));
         return;
       }
       resolve();
-    });
+    };
+    if (value) chrome.proxy.settings.set({ value, scope: "regular" }, done);
+    else chrome.proxy.settings.clear({ scope: "regular" }, done);
   });
 }
 
 function buildProxyConfig(config) {
   if (!config.enabled) {
-    return { mode: "direct" };
+    return null;
   }
 
   return {

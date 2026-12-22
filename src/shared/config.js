@@ -158,6 +158,9 @@ export function normalizeDomainPattern(value) {
 export function validateConfig(config) {
   const errors = [];
   const source = config && typeof config === "object" ? config : {};
+  if (!Array.isArray(source.proxies) || !Array.isArray(source.rules)) {
+    errors.push("配置必须包含 proxies 和 rules 两个数组");
+  }
   const rawProxies = Array.isArray(source.proxies) ? source.proxies : [];
   const rawRules = Array.isArray(source.rules) ? source.rules : [];
   const proxies = rawProxies.map((proxy, index) => {
@@ -205,7 +208,10 @@ export function validateConfig(config) {
     errors.push("全局代理指向不存在的代理");
   }
 
+  const ruleIds = new Set();
   normalized.rules.forEach((rule) => {
+    if (ruleIds.has(rule.id)) errors.push("规则 ID 重复：" + rule.id);
+    ruleIds.add(rule.id);
     rule.patterns.forEach((pattern) => {
       if (rulePatterns.has(pattern)) errors.push(`规则重复：${pattern}`);
       rulePatterns.add(pattern);
@@ -221,16 +227,34 @@ export function validateConfig(config) {
 
 export async function loadConfig() {
   const result = await chrome.storage.local.get(STORAGE_KEY);
-  return normalizeConfig(result[STORAGE_KEY]);
+  const raw = result[STORAGE_KEY];
+  return { ...normalizeConfig(raw), revision: raw?.revision ?? 0 };
 }
 
 export async function saveConfig(config) {
+  const response = await chrome.runtime.sendMessage({ type: "save-config", config });
+  if (!response?.ok) throw new Error(response?.error || "后台未确认保存");
+  return response.config;
+}
+
+export async function commitConfig(config, apply) {
+  const previous = await loadConfig();
+  if (config.revision !== previous.revision) {
+    throw new Error("其他页面已更新配置，请先导出当前编辑，再刷新页面");
+  }
   const validation = validateConfig(config);
   if (!validation.ok) {
     throw new Error(validation.errors.join("\n"));
   }
-  await chrome.storage.local.set({ [STORAGE_KEY]: validation.config });
-  return validation.config;
+  const next = { ...validation.config, revision: previous.revision + 1 };
+  await apply(next);
+  try {
+    await chrome.storage.local.set({ [STORAGE_KEY]: next });
+  } catch (error) {
+    await apply(previous);
+    throw error;
+  }
+  return next;
 }
 
 function cleanText(value) {
