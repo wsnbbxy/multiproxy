@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { STORAGE_KEY, BACKUP_KEY, exportConfig } from '../src/shared/config.js';
+import { STORAGE_KEY, HISTORY_KEY, exportConfig } from '../src/shared/config.js';
 
 const event = () => ({ addListener(fn) { this.fire = fn; } });
 const calls = [];
@@ -85,7 +85,7 @@ test('strict PAC, password opt-in and one-step restore preserve prior settings',
   const strict = await save({ ...before, strictMode: true });
   assert.equal(strict.ok, true);
   assert.equal(calls.at(-1)[1].value.pacScript.mandatory, true);
-  const backup = stored[BACKUP_KEY];
+  const backup = stored[HISTORY_KEY][0].config;
   assert.equal(backup.strictMode, false);
   assert.equal(backup.proxies[0].password, 'pass');
   const safe = JSON.parse(exportConfig(strict.config));
@@ -94,11 +94,11 @@ test('strict PAC, password opt-in and one-step restore preserve prior settings',
   assert.ok(!('revision' in safe));
   assert.equal(JSON.parse(exportConfig(strict.config, true)).proxies[0].password, 'pass');
   const unchanged = await save(strict.config);
-  assert.deepEqual(stored[BACKUP_KEY], backup);
+  assert.deepEqual(stored[HISTORY_KEY][0].config, backup);
   const restored = await save({ ...backup, revision: unchanged.config.revision });
   assert.equal(restored.ok, true);
   assert.equal(calls.at(-1)[1].value.pacScript.mandatory, false);
-  assert.equal(stored[BACKUP_KEY].strictMode, true);
+  assert.equal(stored[HISTORY_KEY][0].config.strictMode, true);
 });
 
 test('legacy credential conflicts allow only unchanged shutdown', async () => {

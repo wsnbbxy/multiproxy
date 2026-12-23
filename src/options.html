@@ -18,6 +18,7 @@
           <span>启用代理</span>
         </label>
       </header>
+      <p id="migration" role="alert" class="warning"></p>
       <nav aria-label="设置分类">
         <button>代理管理</button><button>域名规则</button><button>路由设置</button><button>测试诊断</button><button>备份与恢复</button>
       </nav>
@@ -55,16 +56,16 @@
           <h2>域名规则</h2><small>普通域名也匹配子域名，优先于通配符。同类中更长的后缀优先。</small>
         </div>
         <div class="filters">
-          <input type="search" id="search" placeholder="搜索域名、注释或代理">
+          <input type="search" id="search" aria-label="搜索规则" placeholder="搜索域名、注释或代理">
           <select id="filter-proxy" aria-label="按代理筛选"></select>
           <select id="filter-state" aria-label="按状态筛选"><option value="">全部状态</option><option value="on">已启用</option><option value="off">已禁用</option><option value="warn">存在冲突</option></select>
-          <span id="matches"></span>
+          <label class="switch"><input id="select-all" type="checkbox">全选可见规则</label><span id="matches"></span>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th><input id="select-all" type="checkbox" aria-label="全选可见规则"> 选择 / 启用</th>
+                <th>选择 / 启用</th>
                 <th>域名（每行一个或逗号分隔）</th>
                 <th>注释</th>
                 <th>使用代理</th>
@@ -111,7 +112,7 @@
           <p>按表单模拟启用后的路由，可输入完整网址。</p>
         </div>
         <div class="test-controls">
-          <input id="test-host" type="text" placeholder="域名或完整网址">
+          <input id="test-host" aria-label="测试域名或网址" type="text" placeholder="域名或完整网址">
           <button id="test-rule" type="button">测试</button>
         </div>
         <p id="test-result"></p>
@@ -133,9 +134,9 @@
           <label class="switch"><input type="checkbox" id="keep">缺少密码时沿用相同代理的密码</label>
         </div>
         <label class="switch password-option"><input id="include-passwords" type="checkbox">导出时包含明文密码（默认不包含）</label>
-        <textarea id="config-json" spellcheck="false" placeholder="导出的配置会显示在这里，也可以粘贴 JSON 后导入"></textarea>
+        <textarea id="config-json" aria-label="配置 JSON" spellcheck="false" placeholder="导出的配置会显示在这里，也可以粘贴 JSON 后导入"></textarea>
         <div class="backup-controls">
-          <select id="history" aria-label="历史版本"></select><button id="restore-config">恢复选中版本</button>
+          <span id="storage-size"></span><button id="raw-backup">下载原始备份（含密码）</button><select id="history" aria-label="历史版本"></select><button id="restore-config">恢复选中版本</button>
           <label>保留份数 <input type="number" min="1" max="20" value="5" id="limit"></label>
           <button id="set-limit">更新份数</button><button id="clear-history" class="ghost">清空历史</button>
         </div>
@@ -155,19 +156,19 @@
 
     <template id="proxy-row-template">
       <tr>
-        <td><input data-field="name" type="text" placeholder="香港节点"><input data-field="group" placeholder="分组（可选）"></td>
+        <td><input data-field="name" aria-label="代理名称" type="text" placeholder="香港节点"><input data-field="group" aria-label="代理分组" placeholder="分组（可选）"></td>
         <td>
-          <select data-field="scheme">
+          <select data-field="scheme" aria-label="代理协议">
             <option value="http">HTTP</option>
             <option value="https">HTTPS</option>
             <option value="socks4">SOCKS4</option>
             <option value="socks5">SOCKS5</option>
           </select>
         </td>
-        <td><input data-field="host" type="text" placeholder="127.0.0.1"></td>
-        <td><input data-field="port" type="number" min="1" max="65535" placeholder="7890"></td>
-        <td><input data-field="username" type="text" autocomplete="username"></td>
-        <td><input data-field="password" type="password" autocomplete="current-password"></td>
+        <td><input data-field="host" aria-label="代理地址" type="text" placeholder="127.0.0.1"></td>
+        <td><input data-field="port" aria-label="代理端口" type="number" min="1" max="65535" placeholder="7890"></td>
+        <td><input data-field="username" aria-label="用户名" type="text" autocomplete="username"></td>
+        <td><input data-field="password" aria-label="密码" type="password" autocomplete="current-password"></td>
         <td class="proxy-test-cell">
           <button data-action="test-proxy" type="button">测试</button>
           <p data-field="testResult">点击测试，通过此代理获取外部 IP。</p>
@@ -181,7 +182,7 @@
         <td><input type="checkbox" class="pick" aria-label="选择规则"><input aria-label="启用规则" data-field="enabled" type="checkbox"></td>
         <td><textarea data-field="patterns" aria-label="域名" rows="3" placeholder="*.google.com&#10;github.com"></textarea><p class="warning"></p></td>
         <td><textarea data-field="comment" aria-label="注释" rows="2" placeholder="可选，方便识别规则"></textarea></td>
-        <td><select data-field="proxyId"></select></td>
+        <td><select data-field="proxyId" aria-label="规则路由"></select></td>
         <td><button data-action="copy">复制</button> <button data-action="edit">编辑</button> <button data-action="delete-rule" class="ghost" type="button">删除</button></td>
       </tr>
     </template>

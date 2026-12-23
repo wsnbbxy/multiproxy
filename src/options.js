@@ -3,7 +3,7 @@ import {
   createId,
   DEFAULT_CONFIG,
   loadConfig,
-  loadHistory,
+  loadHistory, historyBytes, normalizeConfig,
   exportConfig,
   splitDomainPatterns,
   normalizeProxy,
@@ -12,7 +12,7 @@ import {
 } from "./shared/config.js";
 import { findProxyForHost, ruleWarnings } from "./shared/pac.js";
 
-import { bulkRules, prepareImport } from "./shared/manage.js";
+import { bulkRules, prepareImport, importCounts, routeChanges } from "./shared/manage.js";
 
 const results = new Map();
 let testing = false;
@@ -101,6 +101,7 @@ document.querySelector("#save").addEventListener("click", async () => {
     document.querySelector("main").inert = true;
     state.config = await saveConfig({ ...validation.config, revision: state.config.revision });
     markDirty(false);
+    $("#migration").textContent = "";
     render();
     refreshHistory();
     showStatus("已保存并应用。", "success");
@@ -145,19 +146,19 @@ function previewImport(parsed, restore = false) {
   syncFromDom();
   const merge = !restore && $("#mode").value === "merge";
   const { config, missing, skipped } = prepareImport(state.config, parsed, merge, !restore && $("#keep").checked);
+  const before = normalizeConfig(state.config);
   const diff = key => {
-    const before = new Map(state.config[key].map(item => [item.id, item]));
-    let added = 0, changed = 0;
-    for (const item of config[key]) {
-      if (!before.has(item.id)) added++;
-      else if (JSON.stringify(before.get(item.id)) !== JSON.stringify(item)) changed++;
-      before.delete(item.id);
-    }
-    return "新增 " + added + "，修改 " + changed + "，删除 " + before.size;
+    const { added, changed, removed } = importCounts(before[key], config[key]);
+    return "新增 " + added + "，修改 " + changed + "，删除 " + removed;
   };
+  const changes = routeChanges(before, config);
+  const impact = changes.length ? "\n规则域名路由变化 " + changes.length + " 个（含转直连 " +
+    changes.filter(c => c.to === "DIRECT").length + " 个）\n" +
+    changes.slice(0, 12).map(c => c.host + "：" + c.from + " → " + c.to).join("\n") +
+    (changes.length > 12 ? "\n仅展示前 12 个" : "") : "";
   const warning = missing ? "\n" + missing + " 个账号缺少密码，请保存前补填。" : "";
   if (!confirm((merge ? "合并" : "替换") + "当前表单？\n代理：" + diff("proxies") +
-      "\n规则：" + diff("rules") + "\n跳过重复域名 " + skipped + " 个" + warning)) return;
+      "\n规则：" + diff("rules") + "\n跳过重复域名 " + skipped + " 个" + impact + warning)) return;
   markDirty();
   clearFilters();
   state.config = { ...config, revision: state.config.revision };
@@ -171,6 +172,8 @@ async function refreshHistory() {
   try {
     const { entries, limit } = await loadHistory();
     historyEntries = entries;
+    $("#storage-size").textContent = "历史占用约 " + (historyBytes(entries) / 1024).toFixed(1) + " KiB";
+    $("#raw-backup").disabled = !entries.length;
     $("#limit").value = limit;
     $("#history").replaceChildren(...entries.map(({time, config}, i) =>
       new Option((time ? new Date(time).toLocaleString() : "旧版备份") +
@@ -179,6 +182,15 @@ async function refreshHistory() {
     $("#restore-config").disabled = !entries.length;
   } catch (error) { showStatus(error.message, "error"); }
 }
+$("#raw-backup").onclick = () => {
+  const backup = historyEntries[$("#history").value];
+  if (!backup || !confirm("下载包含明文密码的原始备份？")) return;
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(backup.config)], { type: "application/json" }));
+  link.download = "multiproxy-backup.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
 $("#restore-config").onclick = () => {
   try { previewImport(historyEntries[$("#history").value].config, true); }
   catch (error) { showStatus(error.message, "error"); }
@@ -246,6 +258,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 
+let proxyMetadataDirty = false;
 const pages = ["proxies", "rules", "routing", "test", "backup"];
 function selectPage(key) {
   if (key === "backup") refreshHistory();
@@ -255,8 +268,15 @@ function selectPage(key) {
 }
 document.querySelectorAll("nav button").forEach((button,i) => {
   button.onclick = () => {
-    syncFromDom();
-    render();
+    if (proxyMetadataDirty) {
+      syncFromDom();
+      renderRules();
+      refreshFilter();
+      renderGlobalProxy();
+      updateWarnings();
+      filterRows();
+      proxyMetadataDirty = false;
+    }
     selectPage(pages[i]);
   };
 });
@@ -316,8 +336,11 @@ function compact(row) {
 
 function refreshFilter() {
   const select = $("#filter-proxy");
-  $("#destination").replaceChildren(new Option("直连", DIRECT),
+  const destination = $("#destination").value;
+  $("#destination").replaceChildren(new Option("请选择目标代理", ""), new Option("直连", DIRECT),
     ...state.config.proxies.map(p => new Option(p.name || p.host, p.id)));
+  $("#destination").value = destination;
+  if ($("#destination").selectedIndex < 0) $("#destination").selectedIndex = 0;
   const previous = select.value;
   select.replaceChildren(new Option("全部代理", ""), new Option("直连", DIRECT),
     ...state.config.proxies.map(p => new Option(p.name || p.host, p.id)));
@@ -348,7 +371,9 @@ function filterRows() {
   $("#matches").textContent = count + " / " + elements.ruleList.rows.length + " 条";
 }
 
-$(".filters").oninput = filterRows;
+$(".filters").oninput = event => {
+  if (event.target.id !== "select-all") filterRows();
+};
 $("#select-all").onchange = event => {
   for (const row of elements.ruleList.rows) if (!row.hidden) row.querySelector(".pick").checked = event.target.checked;
 };
@@ -363,11 +388,10 @@ $("#apply-bulk").onclick = () => {
     render();
   } catch (error) { showStatus(error.message, "error"); }
 };
-init();
-
 async function init() {
   try {
     state.config = await loadConfig();
+    $("#migration").textContent = state.config.warnings?.join("；") || "";
     results.clear();
     markDirty(false);
     showStatus("");
@@ -378,6 +402,8 @@ async function init() {
 }
 
 function render() {
+  proxyMetadataDirty = false;
+  clearTimeout(warningTimer);
   elements.strictMode.checked = state.config.strictMode;
   elements.enabled.checked = state.config.enabled;
   renderProxies();
@@ -448,13 +474,26 @@ function renderProxies() {
 function updateWarnings() {
   const warnings = ruleWarnings(state.config.rules);
   [...elements.ruleList.rows].forEach((row, i) => {
-    row.querySelector(".warning").textContent = warnings[i].join("；");
+    const element = row.querySelector(".warning");
+    const message = warnings[i].join("；");
+    if (element.textContent !== message) element.textContent = message;
   });
 }
-elements.ruleList.addEventListener("input", () => {
-  syncFromDom();
-  updateWarnings();
-  updateSummary();
+let warningTimer;
+elements.ruleList.addEventListener("input", event => {
+  const field = event.target.dataset.field;
+  if (!field) return;
+  const row = event.target.closest("tr");
+  const rule = state.config.rules[row.sectionRowIndex];
+  rule[field] = field === "patterns" ? splitDomainPatterns(event.target.value)
+    : field === "enabled" ? event.target.checked : event.target.value;
+  if (field !== "patterns" && field !== "enabled") return;
+  clearTimeout(warningTimer);
+  warningTimer = setTimeout(() => {
+    updateWarnings();
+    updateSummary();
+    if ($("#filter-state").value === "warn") filterRows();
+  }, 180);
 });
 
 function renderRules() {
@@ -574,6 +613,7 @@ $("#sort").onclick = () => {
 };
 elements.proxyList.addEventListener("input", event => {
   const row = event.target.closest("tr");
+  if (["name", "group", "host"].includes(event.target.dataset.field)) proxyMetadataDirty = true;
   results.delete(row.dataset.id);
   setProxyTestResult(row.querySelector('[data-field="testResult"]'), "待测试", "");
 });
@@ -655,3 +695,5 @@ function formatProxyTestError(response) {
   }
   return parts.join("；");
 }
+
+init();

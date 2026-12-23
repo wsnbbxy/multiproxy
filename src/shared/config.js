@@ -24,15 +24,37 @@ export function createId(prefix) {
   return `${prefix}-${random}`;
 }
 
-export function normalizeConfig(input) {
+// A real proxy with the reserved ID predates explicit DIRECT routing.
+export function migrateIds(input) {
+  if (!Array.isArray(input?.proxies) || !input.proxies.some(p => cleanText(p?.id) === DIRECT)) return input;
+  const copy = structuredClone(input);
+  const ids = new Set(copy.proxies.map(p => cleanText(p?.id)));
+  let id = "proxy-legacy-direct";
+  while (ids.has(id)) id += "-1";
+  for (const p of copy.proxies) if (cleanText(p?.id) === DIRECT) p.id = id;
+  if (Array.isArray(copy.rules)) {
+    for (const r of copy.rules) if (cleanText(r?.proxyId) === DIRECT) r.proxyId = id;
+  }
+  if (cleanText(copy.globalProxyId) === DIRECT) copy.globalProxyId = id;
+  return copy;
+}
+
+export function normalizeConfig(input, warnings = []) {
+  input = migrateIds(input);
   const source = input && typeof input === "object" ? input : {};
   const proxies = Array.isArray(source.proxies)
     ? source.proxies.map(normalizeProxy).filter(Boolean)
     : [];
+  if (Array.isArray(source.proxies) && proxies.length !== source.proxies.length) warnings.push("部分代理地址无效，请检查旧配置");
   const knownProxyIds = new Set(proxies.map((proxy) => proxy.id));
   const rules = Array.isArray(source.rules)
     ? source.rules
-        .map((rule) => normalizeRule(rule))
+        .map((rule, i) => {
+          if (!rule || typeof rule !== "object") return null;
+          const { patterns, invalid } = parseRulePatterns(rule);
+          if (invalid.length) warnings.push("规则 " + (i + 1) + " 需检查：" + invalid.join("、"));
+          return normalizeRule({ ...rule, patterns });
+        })
         .filter((rule) => rule && (rule.proxyId === DIRECT || knownProxyIds.has(rule.proxyId)))
     : [];
   const globalProxyId = cleanText(source.globalProxyId);
@@ -265,7 +287,9 @@ export function validateConfig(config) {
 export async function loadConfig() {
   const result = await chrome.storage.local.get(STORAGE_KEY);
   const raw = result[STORAGE_KEY];
-  return { ...normalizeConfig(raw), revision: raw?.revision ?? 0 };
+  const warnings = [];
+  const config = normalizeConfig(raw, warnings);
+  return { ...config, revision: raw?.revision ?? 0, ...(warnings.length ? { warnings } : {}) };
 }
 
 export async function saveConfig(config) {
@@ -293,13 +317,16 @@ export async function commitConfig(config, apply) {
   await apply(next);
   try {
     const changes = { [STORAGE_KEY]: next };
-    const { revision, ...snapshot } = previous;
-    if (JSON.stringify(snapshot) !== JSON.stringify(validation.config)) {
+    const { revision, warnings, ...snapshot } = previous;
+    const raw = (await chrome.storage.local.get(STORAGE_KEY))[STORAGE_KEY];
+    const migrating = warnings || migrateIds(raw) !== raw;
+    if (migrating || JSON.stringify(snapshot) !== JSON.stringify(validation.config)) {
       const { entries, limit } = await loadHistory();
-      changes[BACKUP_KEY] = snapshot;
-      changes[HISTORY_KEY] = [{ time: Date.now(), config: snapshot }, ...entries].slice(0, limit);
+      const history = [{ time: Date.now(), config: migrating ? raw : snapshot }, ...entries].slice(0, limit);
+      await writeHistory(changes, history, Boolean(migrating));
+    } else {
+      await chrome.storage.local.set(changes);
     }
-    await chrome.storage.local.set(changes);
   } catch (error) {
     await apply(previous);
     throw error;
@@ -329,6 +356,28 @@ export function exportConfig(config, includePasswords = false) {
   return JSON.stringify(result, null, 2);
 }
 
+export function historyBytes(entries) {
+  return new TextEncoder().encode(JSON.stringify(entries)).length;
+}
+
+async function writeHistory(changes, entries, protectOriginal = false) {
+  const budget = Math.floor((chrome.storage.local.QUOTA_BYTES ?? 10485760) * 0.6);
+  while (entries.length > 1 && historyBytes(entries) > budget) entries.pop();
+  for (;;) {
+    try {
+      await chrome.storage.local.set({ ...changes, [BACKUP_KEY]: null, [HISTORY_KEY]: entries });
+      return;
+    } catch (error) {
+      if (!/quota|QUOTA_BYTES/i.test(error.message)) throw error;
+      if (entries.length <= 1) {
+        if (protectOriginal) throw new Error("空间不足，无法备份迁移前的原始配置。请先清理存储。");
+        throw new Error("空间不足，无法保留上一版备份。请清理存储或缩小配置。");
+      }
+      entries.pop();
+    }
+  }
+}
+
 export async function loadHistory() {
   const data = await chrome.storage.local.get([HISTORY_KEY, LIMIT_KEY, BACKUP_KEY]);
   const entries = data[HISTORY_KEY] ?? (data[BACKUP_KEY] ? [{ time: 0, config: data[BACKUP_KEY] }] : []);
@@ -340,6 +389,6 @@ export async function manageHistory(limit, clear) {
   const { entries } = await loadHistory();
   const kept = clear ? [] : entries.slice(0, limit);
   await chrome.storage.local.set({
-    [HISTORY_KEY]: kept, [LIMIT_KEY]: limit, [BACKUP_KEY]: kept[0]?.config ?? null
+    [HISTORY_KEY]: kept, [LIMIT_KEY]: limit, [BACKUP_KEY]: null
   });
 }

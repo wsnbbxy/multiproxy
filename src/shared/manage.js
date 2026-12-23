@@ -1,4 +1,6 @@
-import { createId, normalizeProxy, validateConfig } from "./config.js";
+import { createId, normalizeProxy, validateConfig, migrateIds, DIRECT } from "./config.js";
+
+import { findProxyForHost } from "./pac.js";
 
 function checked(input) {
   const result = validateConfig(input);
@@ -7,6 +9,7 @@ function checked(input) {
 }
 
 export function prepareImport(current, raw, merge, keep) {
+  raw = migrateIds(raw);
   const incoming = checked(raw);
   let missing = 0;
   let skipped = 0;
@@ -16,6 +19,9 @@ export function prepareImport(current, raw, merge, keep) {
   incoming.proxies.forEach((p,i) => {
     if (Object.hasOwn(raw.proxies[i], "password")) return;
     const original = keep && local.get(p.id);
+    if (merge && !keep && [...local.values()].some(q => same(p, q) && q.password)) {
+      throw new Error("导入的代理缺少密码。请勾选沿用相同代理的密码，或补填后重试：" + p.name);
+    }
     if (original && same(p, original)) p.password = original.password;
     else if (p.username) missing++;
   });
@@ -64,7 +70,35 @@ export function bulkRules(rules, ids, action, target) {
         ...r, id: i ? createId("rule") : r.id, patterns: [pattern]
       }));
     }
+    if (action === "move" && !target) throw new Error("请选择目标代理");
     if (action === "move") return [{ ...r, proxyId: target }];
     return [{ ...r, enabled: action === "enable" }];
   });
+}
+
+export function importCounts(before, after) {
+  const index = new Map(before.map(item => [item.id, item]));
+  let added = 0, changed = 0;
+  for (const item of after) {
+    const old = index.get(item.id);
+    if (!old) added++;
+    else if (Object.keys(item).some(k => JSON.stringify(old[k]) !== JSON.stringify(item[k]))) changed++;
+    index.delete(item.id);
+  }
+  return { added, changed, removed: index.size };
+}
+
+export function routeChanges(before, after) {
+  const hosts = new Set([...before.rules, ...after.rules].flatMap(r => r.patterns.map(p => p.replace(/^\*\./, ""))));
+  const route = (config, host) => {
+    const match = findProxyForHost(config, host);
+    if (!match || match.proxy.id === DIRECT) return "DIRECT";
+    return match.proxy.name + " (" + match.pacValue + ")";
+  };
+  const changes = [];
+  for (const host of hosts) {
+    const from = route(before, host), to = route(after, host);
+    if (from !== to) changes.push({ host, from, to });
+  }
+  return changes.sort((a,b) => Number(b.to === "DIRECT") - Number(a.to === "DIRECT"));
 }

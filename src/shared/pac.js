@@ -1,4 +1,4 @@
-import { DIRECT, addDomainRule } from "./config.js";
+import { DIRECT, addDomainRule, normalizeDomainPattern } from "./config.js";
 
 const PAC_SCHEME = {
   http: "PROXY",
@@ -103,6 +103,7 @@ export function addCurrentDomain(config, host, wildcard, proxyId) {
 }
 
 export function ruleWarnings(rules) {
+  rules = rules.map(r => ({ ...r, patterns: [...new Set(r.patterns.map(normalizeDomainPattern).filter(Boolean))] }));
   const exact = new Map();
   const seen = new Map();
   const warnings = rules.map(() => []);

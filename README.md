@@ -67,7 +67,8 @@ rule inherits the original comment, and the other domains retain their settings.
 Run regression tests with Node.js 22.18+:
 
 ```sh
-node --test tests/*.test.mjs
+npm ci
+npm test
 ```
 
 ## Routing and recovery (1.6.0)
@@ -99,3 +100,12 @@ node --test tests/*.test.mjs
 - File and text imports support replacement or merge. Merge keeps local
   switches, global fallback and existing domains, remapping conflicting IDs.
   Review the preview and save to apply. Older versions cannot read DIRECT rules.
+
+History is pruned oldest first when snapshots exceed the storage budget.
+If the newest backup cannot fit, the save is rolled back. Migration preserves
+the original configuration in history on first save. Download the raw snapshot
+to recover rejected entries. It contains plaintext credentials.
+
+Merge previews compare the hosts named in the rules, including wildcard bases.
+The confirmation shows up to 12 changes, prioritizing switches to DIRECT.
+For password-free exports, select password reuse only for trusted imports.
