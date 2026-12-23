@@ -47,7 +47,7 @@
 
       <section class="panel">
         <div class="section-title">
-          <h2>域名规则</h2>
+          <h2>域名规则</h2><small>普通域名也匹配子域名，优先于通配符。同类中更长的后缀优先。</small>
         </div>
         <div class="table-wrap">
           <table>
@@ -91,7 +91,7 @@
       <section class="panel tester">
         <div>
           <h2>规则测试</h2>
-          <p>输入域名，检查当前表单配置会命中哪条规则。</p>
+          <p>按表单模拟启用后的路由，可输入完整网址。</p>
         </div>
         <div class="test-controls">
           <input id="test-host" type="text" placeholder="域名或完整网址">
@@ -152,7 +152,7 @@
     <template id="rule-row-template">
       <tr>
         <td><input data-field="enabled" type="checkbox"></td>
-        <td><textarea data-field="patterns" aria-label="域名" rows="3" placeholder="*.google.com&#10;github.com"></textarea></td>
+        <td><textarea data-field="patterns" aria-label="域名" rows="3" placeholder="*.google.com&#10;github.com"></textarea><p class="warning"></p></td>
         <td><textarea data-field="comment" aria-label="注释" rows="2" placeholder="可选，方便识别规则"></textarea></td>
         <td><select data-field="proxyId"></select></td>
         <td><button data-action="delete-rule" class="ghost" type="button">删除</button></td>

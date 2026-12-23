@@ -23,3 +23,26 @@ test('migration keeps global routing and grouped rules; deletion clears both', (
   assert.equal(cfg.rules.length,0);
   assert.equal(cfg.globalProxyEnabled,false);
 });
+
+import { DIRECT, validateConfig } from '../src/shared/config.js';
+import { findProxyForHost, buildPacScript, ruleWarnings, addCurrentDomain } from '../src/shared/pac.js';
+import vm from 'node:vm';
+
+test('explicit direct overrides global fallback and survives quick changes', () => {
+  const cfg = validateConfig({proxies:[{id:'a',host:'localhost',port:8080}],globalProxyEnabled:true,
+    globalProxyId:'a', rules:[{patterns:['example.org','other.org'],proxyId:DIRECT}]}).config;
+  addCurrentDomain(cfg,'other.org','*.other.org','a');
+  const pac = vm.runInNewContext(buildPacScript(cfg) + '\nFindProxyForURL');
+  for (const host of ['example.org','x.example.org.','other.org','elsewhere.org']) {
+    const expected = host.includes('example') ? 'DIRECT' : 'PROXY localhost:8080';
+    assert.equal(pac('',host),expected);
+    assert.equal(findProxyForHost(cfg,host).pacValue,expected);
+  }
+  assert.equal(validateConfig({proxies:[],rules:cfg.rules.filter(r=>r.proxyId===DIRECT)}).ok,true);
+});
+test('detect wildcard shadow and duplicates without flagging disabled parents', () => {
+  const rules = ['a.com','*.b.a.com','a.com'].map((p,i)=>({enabled:i!==2,patterns:[p]}));
+  assert.deepEqual(ruleWarnings(rules).map(w=>w.length),[1,1,1]);
+  rules[0].enabled=false;
+  assert.deepEqual(ruleWarnings(rules)[1],[]);
+});

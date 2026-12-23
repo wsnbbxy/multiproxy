@@ -1,3 +1,4 @@
+export const DIRECT = "@direct";
 export const STORAGE_KEY = "multiProxyRouterConfig";
 
 export const BACKUP_KEY = STORAGE_KEY + "Backup";
@@ -30,7 +31,7 @@ export function normalizeConfig(input) {
   const rules = Array.isArray(source.rules)
     ? source.rules
         .map((rule) => normalizeRule(rule))
-        .filter((rule) => rule && knownProxyIds.has(rule.proxyId))
+        .filter((rule) => rule && (rule.proxyId === DIRECT || knownProxyIds.has(rule.proxyId)))
     : [];
   const globalProxyId = cleanText(source.globalProxyId);
   const hasGlobalProxy = knownProxyIds.has(globalProxyId);
@@ -206,7 +207,7 @@ export function validateConfig(config) {
       errors.push(`第 ${index + 1} 条规则缺少有效的域名或代理`);
       return null;
     }
-    if (!knownProxyIds.has(normalized.proxyId)) {
+    if (normalized.proxyId !== DIRECT && !knownProxyIds.has(normalized.proxyId)) {
       errors.push(`规则 ${normalized.patterns.join("、")} 指向不存在的代理`);
     }
     return normalized;
@@ -224,6 +225,7 @@ export function validateConfig(config) {
   const rulePatterns = new Set();
 
   normalized.proxies.forEach((proxy) => {
+    if (proxy.id === DIRECT) errors.push("代理 ID 不能使用保留值 @direct");
     if (proxyIds.has(proxy.id)) {
       errors.push(`代理 ID 重复：${proxy.id}`);
     }

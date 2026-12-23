@@ -12,6 +12,8 @@
         <h1>Multi Proxy Router</h1>
         <p id="state">加载中...</p>
       </header>
+      <section class="route"><strong id="host"></strong><p id="route"></p></section>
+      <label class="switch"><input type="checkbox" id="strict" disabled>严格模式</label>
 
       <label class="switch">
         <input id="enabled" type="checkbox" disabled>
@@ -36,9 +38,9 @@
       </dl>
 
       <section class="add-current">
-        <label for="proxy-select">添加当前网页到代理</label>
+        <label for="proxy-select">切换当前网站路由</label>
         <select id="proxy-select" disabled></select>
-        <button id="add-current" type="button" disabled>添加当前网页</button>
+        <button id="add-current" type="button" disabled>应用到当前网站</button>
       </section>
 
       <button id="open-options" type="button">打开选项页</button>

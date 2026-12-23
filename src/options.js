@@ -1,5 +1,5 @@
 import {
-  STORAGE_KEY, parseHost, removeProxy,
+  DIRECT, STORAGE_KEY, parseHost, removeProxy,
   createId,
   DEFAULT_CONFIG,
   loadConfig,
@@ -10,7 +10,7 @@ import {
   saveConfig,
   validateConfig
 } from "./shared/config.js";
-import { findProxyForHost } from "./shared/pac.js";
+import { findProxyForHost, ruleWarnings } from "./shared/pac.js";
 
 const state = {
   config: structuredClone(DEFAULT_CONFIG)
@@ -73,7 +73,7 @@ document.querySelector("#add-rule").addEventListener("click", () => {
     id: createId("rule"),
     patterns: [],
     comment: "",
-    proxyId: state.config.proxies[0]?.id || "",
+    proxyId: state.config.proxies[0]?.id || DIRECT,
     enabled: true
   });
   render();
@@ -216,6 +216,7 @@ function render() {
   renderProxies();
   renderRules();
   renderGlobalProxy();
+  updateWarnings();
   updateSummary();
 }
 
@@ -259,6 +260,17 @@ function renderProxies() {
   });
 }
 
+function updateWarnings() {
+  const warnings = ruleWarnings(state.config.rules);
+  [...elements.ruleList.rows].forEach((row, i) => {
+    row.querySelector(".warning").textContent = warnings[i].join("；");
+  });
+}
+elements.ruleList.addEventListener("input", () => {
+  syncFromDom();
+  updateWarnings();
+});
+
 function renderRules() {
   elements.ruleList.textContent = "";
 
@@ -276,6 +288,7 @@ function renderRules() {
       option.textContent = proxy.name || `${proxy.scheme}://${proxy.host}:${proxy.port}`;
       proxySelect.append(option);
     });
+    proxySelect.add(new Option("直连 DIRECT", DIRECT));
     proxySelect.value = rule.proxyId;
 
     row.querySelector('[data-action="delete-rule"]').addEventListener("click", () => {

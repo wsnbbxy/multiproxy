@@ -1,7 +1,20 @@
-import { addCurrentDomain } from "./shared/pac.js";
-import { STORAGE_KEY, loadConfig, normalizeDomainPattern, saveConfig } from "./shared/config.js";
+import { addCurrentDomain, findProxyForHost } from "./shared/pac.js";
+import { DIRECT, STORAGE_KEY, loadConfig, normalizeDomainPattern, saveConfig } from "./shared/config.js";
 
 let config = null;
+let tabInfo;
+const strict = document.querySelector("#strict");
+strict.onchange = async () => {
+  if (!beginSave()) return;
+  try {
+    config = await saveConfig({ ...config, strictMode: strict.checked });
+    status.textContent = "严格模式已更新。";
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    finishSave();
+  }
+};
 let isSaving = false;
 
 const enabled = document.querySelector("#enabled");
@@ -64,7 +77,7 @@ addCurrent.addEventListener("click", async () => {
 
   const proxyId = proxySelect.value;
   try {
-    if (!config.proxies.some((proxy) => proxy.id === proxyId)) {
+    if (proxyId !== DIRECT && !config.proxies.some((proxy) => proxy.id === proxyId)) {
       throw new Error("请先添加一个代理。");
     }
     const nextConfig = structuredClone(config);
@@ -108,15 +121,16 @@ function finishSave() {
 
 function updateControlAvailability() {
   const busy = !config || isSaving;
-  const hasProxies = Boolean(config?.proxies.length);
+  strict.disabled = busy;
   enabled.disabled = busy;
   globalProxyEnabled.disabled = busy || !getGlobalProxy();
-  proxySelect.disabled = busy || !hasProxies;
-  addCurrent.disabled = busy || !hasProxies;
+  proxySelect.disabled = busy || !tabInfo;
+  addCurrent.disabled = busy || !tabInfo;
 }
 
 async function init() {
   try {
+    tabInfo = await getCurrentTabPattern().catch(() => null);
     config = await loadConfig();
     render();
   } catch (error) {
@@ -134,7 +148,15 @@ function render() {
   globalProxyState.textContent = globalProxy
     ? `全局代理：${globalProxy.name}`
     : "全局代理未配置";
+  strict.checked = config.strictMode;
   renderProxyOptions();
+  const match = tabInfo && findProxyForHost(config, tabInfo.host);
+  document.querySelector("#host").textContent = tabInfo?.host || "当前页面不支持快捷分流";
+  document.querySelector("#route").textContent = !tabInfo ? "" :
+    (config.enabled ? "配置路由 · " : "未启用，预计 · ") +
+    (match ? [match.proxy.name, match.global ? "全局代理" : match.matchedPattern,
+      match.rule?.comment].filter(Boolean).join(" · ") : "默认直连");
+  if (match) proxySelect.value = match.proxy.id;
   updateControlAvailability();
 }
 
@@ -149,9 +171,10 @@ function renderProxyOptions() {
     proxySelect.append(option);
   });
 
+  proxySelect.add(new Option("直连 DIRECT", DIRECT));
   proxySelect.value = config.proxies.some((proxy) => proxy.id === previousValue)
     ? previousValue
-    : config.proxies[0]?.id || "";
+    : config.proxies[0]?.id || DIRECT;
 }
 
 async function getCurrentTabPattern() {
