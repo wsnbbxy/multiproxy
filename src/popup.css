@@ -139,3 +139,9 @@ select:disabled {
   margin-top: 10px;
   font-size: 13px;
 }
+
+.route { margin-top: 12px; padding: 12px; background: #16895612; border-radius: 8px; overflow-wrap: anywhere; }
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme:dark; --bg:#11171e; --panel:#1c252f; --text:#eef3f9; --muted:#b3c2d0; --line:#394758; }
+  select, #open-options { background:var(--panel); color:var(--text); }
+}

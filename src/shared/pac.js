@@ -1,4 +1,4 @@
-import { addDomainRule } from "./config.js";
+import { DIRECT, addDomainRule, normalizeDomainPattern } from "./config.js";
 
 const PAC_SCHEME = {
   http: "PROXY",
@@ -9,6 +9,7 @@ const PAC_SCHEME = {
 
 export function buildPacScript(config) {
   const proxiesById = new Map(config.proxies.map((proxy) => [proxy.id, proxy]));
+  proxiesById.set(DIRECT, { id: DIRECT, name: "直连" });
   const exactRules = {};
   const wildcardRules = {};
   const globalProxy =
@@ -26,10 +27,11 @@ export function buildPacScript(config) {
       });
     });
 
-  return `var EXACT_RULES = ${JSON.stringify(exactRules)};\nvar WILDCARD_RULES = ${JSON.stringify(wildcardRules)};\nvar GLOBAL_PROXY = ${JSON.stringify(globalProxy)};\n\nfunction FindProxyForURL(url, host) {\n  var normalizedHost = String(host || "").toLowerCase();\n  var labels = normalizedHost.split(".");\n\n  for (var i = 0; i < labels.length; i += 1) {\n    var exactSuffix = labels.slice(i).join(".");\n    if (Object.prototype.hasOwnProperty.call(EXACT_RULES, exactSuffix)) {\n      return EXACT_RULES[exactSuffix];\n    }\n  }\n\n  for (var j = 0; j < labels.length; j += 1) {\n    var wildcardSuffix = labels.slice(j).join(".");\n    if (Object.prototype.hasOwnProperty.call(WILDCARD_RULES, wildcardSuffix)) {\n      return WILDCARD_RULES[wildcardSuffix];\n    }\n  }\n\n  return GLOBAL_PROXY;\n}\n`;
+  return `var EXACT_RULES = ${JSON.stringify(exactRules)};\nvar WILDCARD_RULES = ${JSON.stringify(wildcardRules)};\nvar GLOBAL_PROXY = ${JSON.stringify(globalProxy)};\n\nfunction FindProxyForURL(url, host) {\n  var normalizedHost = String(host || "").toLowerCase().replace(/\\.$/, "");\n  var labels = normalizedHost.split(".");\n\n  for (var i = 0; i < labels.length; i += 1) {\n    var exactSuffix = labels.slice(i).join(".");\n    if (Object.prototype.hasOwnProperty.call(EXACT_RULES, exactSuffix)) {\n      return EXACT_RULES[exactSuffix];\n    }\n  }\n\n  for (var j = 0; j < labels.length; j += 1) {\n    var wildcardSuffix = labels.slice(j).join(".");\n    if (Object.prototype.hasOwnProperty.call(WILDCARD_RULES, wildcardSuffix)) {\n      return WILDCARD_RULES[wildcardSuffix];\n    }\n  }\n\n  return GLOBAL_PROXY;\n}\n`;
 }
 
 export function formatPacProxy(proxy) {
+  if (proxy.id === DIRECT) return "DIRECT";
   const scheme = PAC_SCHEME[proxy.scheme] || "PROXY";
   return `${scheme} ${proxy.host}:${proxy.port}`;
 }
@@ -40,8 +42,9 @@ export function getRuleScore(pattern) {
 }
 
 export function findProxyForHost(config, host) {
-  const normalizedHost = String(host || "").trim().toLowerCase();
+  const normalizedHost = String(host || "").trim().toLowerCase().replace(/\.$/, "");
   const proxiesById = new Map(config.proxies.map((proxy) => [proxy.id, proxy]));
+  proxiesById.set(DIRECT, { id: DIRECT, name: "直连" });
   let best = null;
   let score = -1;
   for (const rule of config.rules) {
@@ -97,4 +100,38 @@ export function addCurrentDomain(config, host, wildcard, proxyId) {
     throw new Error("当前网站存在冲突规则，请在选项页调整");
   }
   return pattern;
+}
+
+export function ruleWarnings(rules) {
+  rules = rules.map(r => ({ ...r, patterns: [...new Set(r.patterns.map(normalizeDomainPattern).filter(Boolean))] }));
+  const exact = new Map();
+  const seen = new Map();
+  const warnings = rules.map(() => []);
+  rules.forEach((rule, i) => {
+    for (const pattern of new Set(rule.patterns)) {
+      if (seen.has(pattern)) {
+        const other = seen.get(pattern);
+        warnings[i].push(pattern + " 与第 " + (other + 1) + " 条重复");
+        warnings[other].push(pattern + " 与第 " + (i + 1) + " 条重复");
+      }
+      seen.set(pattern, i);
+      if (rule.enabled && !pattern.startsWith("*.")) exact.set(pattern, i);
+    }
+  });
+  rules.forEach((rule, i) => {
+    if (!rule.enabled) return;
+    for (const pattern of rule.patterns) {
+      if (!pattern.startsWith("*.")) continue;
+      const labels = pattern.slice(2).split(".");
+      while (labels.length) {
+        const parent = labels.join(".");
+        if (exact.has(parent)) {
+          warnings[i].push(pattern + " 被第 " + (exact.get(parent) + 1) + " 条 " + parent + " 覆盖");
+          break;
+        }
+        labels.shift();
+      }
+    }
+  });
+  return warnings;
 }

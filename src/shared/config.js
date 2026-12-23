@@ -1,5 +1,8 @@
+export const DIRECT = "@direct";
 export const STORAGE_KEY = "multiProxyRouterConfig";
 
+export const HISTORY_KEY = STORAGE_KEY + "History";
+export const LIMIT_KEY = STORAGE_KEY + "Limit";
 export const BACKUP_KEY = STORAGE_KEY + "Backup";
 
 export const DEFAULT_CONFIG = Object.freeze({
@@ -21,16 +24,38 @@ export function createId(prefix) {
   return `${prefix}-${random}`;
 }
 
-export function normalizeConfig(input) {
+// A real proxy with the reserved ID predates explicit DIRECT routing.
+export function migrateIds(input) {
+  if (!Array.isArray(input?.proxies) || !input.proxies.some(p => cleanText(p?.id) === DIRECT)) return input;
+  const copy = structuredClone(input);
+  const ids = new Set(copy.proxies.map(p => cleanText(p?.id)));
+  let id = "proxy-legacy-direct";
+  while (ids.has(id)) id += "-1";
+  for (const p of copy.proxies) if (cleanText(p?.id) === DIRECT) p.id = id;
+  if (Array.isArray(copy.rules)) {
+    for (const r of copy.rules) if (cleanText(r?.proxyId) === DIRECT) r.proxyId = id;
+  }
+  if (cleanText(copy.globalProxyId) === DIRECT) copy.globalProxyId = id;
+  return copy;
+}
+
+export function normalizeConfig(input, warnings = []) {
+  input = migrateIds(input);
   const source = input && typeof input === "object" ? input : {};
   const proxies = Array.isArray(source.proxies)
     ? source.proxies.map(normalizeProxy).filter(Boolean)
     : [];
+  if (Array.isArray(source.proxies) && proxies.length !== source.proxies.length) warnings.push("部分代理地址无效，请检查旧配置");
   const knownProxyIds = new Set(proxies.map((proxy) => proxy.id));
   const rules = Array.isArray(source.rules)
     ? source.rules
-        .map((rule) => normalizeRule(rule))
-        .filter((rule) => rule && knownProxyIds.has(rule.proxyId))
+        .map((rule, i) => {
+          if (!rule || typeof rule !== "object") return null;
+          const { patterns, invalid } = parseRulePatterns(rule);
+          if (invalid.length) warnings.push("规则 " + (i + 1) + " 需检查：" + invalid.join("、"));
+          return normalizeRule({ ...rule, patterns });
+        })
+        .filter((rule) => rule && (rule.proxyId === DIRECT || knownProxyIds.has(rule.proxyId)))
     : [];
   const globalProxyId = cleanText(source.globalProxyId);
   const hasGlobalProxy = knownProxyIds.has(globalProxyId);
@@ -54,7 +79,8 @@ export function normalizeProxy(proxy) {
   const name = cleanText(proxy.name) || "未命名代理";
   const scheme = PROXY_SCHEMES.includes(proxy.scheme) ? proxy.scheme : "http";
   const host = cleanHost(proxy.host);
-  const port = Number.parseInt(proxy.port, 10);
+  const port = typeof proxy.port === "number" ? proxy.port :
+    /^\d+$/.test(cleanText(proxy.port)) ? Number(proxy.port) : NaN;
 
   if (!isValidDomain(host) || !Number.isInteger(port) || port < 1 || port > 65535) {
     return null;
@@ -63,6 +89,7 @@ export function normalizeProxy(proxy) {
   return {
     id,
     name,
+    group: cleanText(proxy.group),
     scheme,
     host,
     port,
@@ -144,20 +171,38 @@ export function normalizeDomainPattern(value) {
     return "";
   }
 
-  const withoutScheme = pattern.replace(/^[a-z][a-z0-9+.-]*:\/\//, "");
-  const withoutPath = withoutScheme.split(/[/?#]/)[0];
-  const trimmed = withoutPath.replace(/^\.+|\.+$/g, "");
+  const raw = pattern.replace(/^[a-z][a-z0-9+.-]*:\/\//, "");
+  const wildcard = raw.startsWith("*.");
+  const host = parseHost(wildcard ? raw.slice(2) : raw);
+  return host && wildcard ? "*." + host : host;
+}
 
-  if (!trimmed || trimmed === "*") {
+export function parseHost(value) {
+  const raw = cleanText(value).replace(/^https?:\/\//i, "");
+  const authority = raw.split(/[/?#]/)[0];
+  if (!authority || /[\s@*\\%]/.test(authority)) return "";
+  const literal = authority.split(":").length > 2 && !authority.startsWith("[");
+  const input = literal ? "[" + authority + "]" : authority;
+  try {
+    const host = new URL("http://" + input).hostname.replace(/\.$/, "");
+    const original = input.replace(/:\d+$/, "").replace(/\.$/, "");
+    if (/^\d+(\.\d+){3}$/.test(host) && original !== host) return "";
+    return isValidDomain(host) ? host : "";
+  } catch {
     return "";
   }
+}
 
-  if (trimmed.startsWith("*.")) {
-    const suffix = trimmed.slice(2);
-    return isValidDomain(suffix) ? `*.${suffix}` : "";
+export function removeProxy(config, id, target) {
+  if (target && !config.proxies.some(p => p.id === target && p.id !== id)) throw new Error("无效迁移目标");
+  config.proxies = config.proxies.filter(p => p.id !== id);
+  if (target) {
+    for (const rule of config.rules) if (rule.proxyId === id) rule.proxyId = target;
+  } else config.rules = config.rules.filter(rule => rule.proxyId !== id);
+  if (config.globalProxyId === id) {
+    config.globalProxyId = target;
+    if (!target) config.globalProxyEnabled = false;
   }
-
-  return isValidDomain(trimmed) ? trimmed : "";
 }
 
 export function validateConfig(config) {
@@ -187,7 +232,7 @@ export function validateConfig(config) {
       errors.push(`第 ${index + 1} 条规则缺少有效的域名或代理`);
       return null;
     }
-    if (!knownProxyIds.has(normalized.proxyId)) {
+    if (normalized.proxyId !== DIRECT && !knownProxyIds.has(normalized.proxyId)) {
       errors.push(`规则 ${normalized.patterns.join("、")} 指向不存在的代理`);
     }
     return normalized;
@@ -205,6 +250,7 @@ export function validateConfig(config) {
   const rulePatterns = new Set();
 
   normalized.proxies.forEach((proxy) => {
+    if (proxy.id === DIRECT) errors.push("代理 ID 不能使用保留值 @direct");
     if (proxyIds.has(proxy.id)) {
       errors.push(`代理 ID 重复：${proxy.id}`);
     }
@@ -241,7 +287,9 @@ export function validateConfig(config) {
 export async function loadConfig() {
   const result = await chrome.storage.local.get(STORAGE_KEY);
   const raw = result[STORAGE_KEY];
-  return { ...normalizeConfig(raw), revision: raw?.revision ?? 0 };
+  const warnings = [];
+  const config = normalizeConfig(raw, warnings);
+  return { ...config, revision: raw?.revision ?? 0, ...(warnings.length ? { warnings } : {}) };
 }
 
 export async function saveConfig(config) {
@@ -269,11 +317,16 @@ export async function commitConfig(config, apply) {
   await apply(next);
   try {
     const changes = { [STORAGE_KEY]: next };
-    const { revision, ...snapshot } = previous;
-    if (JSON.stringify(snapshot) !== JSON.stringify(validation.config)) {
-      changes[BACKUP_KEY] = snapshot;
+    const { revision, warnings, ...snapshot } = previous;
+    const raw = (await chrome.storage.local.get(STORAGE_KEY))[STORAGE_KEY];
+    const migrating = warnings || migrateIds(raw) !== raw;
+    if (migrating || JSON.stringify(snapshot) !== JSON.stringify(validation.config)) {
+      const { entries, limit } = await loadHistory();
+      const history = [{ time: Date.now(), config: migrating ? raw : snapshot }, ...entries].slice(0, limit);
+      await writeHistory(changes, history, Boolean(migrating));
+    } else {
+      await chrome.storage.local.set(changes);
     }
-    await chrome.storage.local.set(changes);
   } catch (error) {
     await apply(previous);
     throw error;
@@ -286,17 +339,13 @@ function cleanText(value) {
 }
 
 function cleanHost(value) {
-  return cleanText(value)
-    .replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
-    .split(/[/:?#]/)[0]
-    .toLowerCase();
+  return parseHost(value);
 }
 
 function isValidDomain(value) {
-  if (value.length > 253 || value.includes("..")) {
-    return false;
-  }
-  return /^[a-z0-9-]+(\.[a-z0-9-]+)*$/i.test(value);
+  if (value.startsWith("[") && value.endsWith("]")) return true;
+  return value.length <= 253 && value.split(".").every(label =>
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
 }
 
 export function exportConfig(config, includePasswords = false) {
@@ -305,4 +354,41 @@ export function exportConfig(config, includePasswords = false) {
     for (const proxy of result.proxies) delete proxy.password;
   }
   return JSON.stringify(result, null, 2);
+}
+
+export function historyBytes(entries) {
+  return new TextEncoder().encode(JSON.stringify(entries)).length;
+}
+
+async function writeHistory(changes, entries, protectOriginal = false) {
+  const budget = Math.floor((chrome.storage.local.QUOTA_BYTES ?? 10485760) * 0.6);
+  while (entries.length > 1 && historyBytes(entries) > budget) entries.pop();
+  for (;;) {
+    try {
+      await chrome.storage.local.set({ ...changes, [BACKUP_KEY]: null, [HISTORY_KEY]: entries });
+      return;
+    } catch (error) {
+      if (!/quota|QUOTA_BYTES/i.test(error.message)) throw error;
+      if (entries.length <= 1) {
+        if (protectOriginal) throw new Error("空间不足，无法备份迁移前的原始配置。请先清理存储。");
+        throw new Error("空间不足，无法保留上一版备份。请清理存储或缩小配置。");
+      }
+      entries.pop();
+    }
+  }
+}
+
+export async function loadHistory() {
+  const data = await chrome.storage.local.get([HISTORY_KEY, LIMIT_KEY, BACKUP_KEY]);
+  const entries = data[HISTORY_KEY] ?? (data[BACKUP_KEY] ? [{ time: 0, config: data[BACKUP_KEY] }] : []);
+  return { entries, limit: data[LIMIT_KEY] ?? 5 };
+}
+
+export async function manageHistory(limit, clear) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new Error("保留数量应为 1–20");
+  const { entries } = await loadHistory();
+  const kept = clear ? [] : entries.slice(0, limit);
+  await chrome.storage.local.set({
+    [HISTORY_KEY]: kept, [LIMIT_KEY]: limit, [BACKUP_KEY]: null
+  });
 }
