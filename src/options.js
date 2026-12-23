@@ -64,6 +64,7 @@ document.querySelector("#add-proxy").addEventListener("click", () => {
     password: ""
   });
   render();
+  elements.proxyList.lastElementChild.querySelector('[data-action="edit"]').click();
 });
 
 document.querySelector("#add-rule").addEventListener("click", () => {
@@ -76,7 +77,9 @@ document.querySelector("#add-rule").addEventListener("click", () => {
     proxyId: state.config.proxies[0]?.id || DIRECT,
     enabled: true
   });
+  clearFilters();
   render();
+  elements.ruleList.lastElementChild.querySelector('[data-action="edit"]').click();
 });
 
 document.querySelector("#save").addEventListener("click", async () => {
@@ -141,6 +144,7 @@ function previewImport(parsed) {
   const warning = missing ? "\n缺少密码的代理将使用空密码，请在保存前补填。" : "";
   if (!confirm("替换当前表单？" + counts(state.config) + " → " + counts(validation.config) + warning)) return;
   markDirty();
+  clearFilters();
   state.config = { ...validation.config, revision: state.config.revision };
   render();
   showStatus("已载入，点击保存后生效。" + warning, "success");
@@ -197,6 +201,89 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 
+const pages = ["proxies", "rules", "routing", "test", "backup"];
+function selectPage(key) {
+  document.querySelectorAll("[data-page]").forEach(panel => panel.hidden = panel.dataset.page !== key);
+  document.querySelectorAll("nav button").forEach((button,i) =>
+    button.setAttribute("aria-pressed", String(pages[i] === key)));
+}
+document.querySelectorAll("nav button").forEach((button,i) => {
+  button.onclick = () => {
+    syncFromDom();
+    render();
+    selectPage(pages[i]);
+  };
+});
+selectPage("proxies");
+
+function compact(row) {
+  const headers = row.closest("table").tHead.rows[0].cells;
+  [...row.cells].forEach((cell,i) => cell.dataset.label = headers[i].textContent.split("（")[0]);
+  const button = row.querySelector('[data-action="edit"]');
+  const fields = [...row.querySelectorAll('input:not([type=checkbox]), textarea, select')];
+  function collapse() {
+    row.classList.add("compact");
+    button.textContent = "编辑";
+    for (const field of fields) {
+      const preview = document.createElement("span");
+      preview.className = "preview";
+      let value = field.value;
+      if (field.type === "password") value = value && "••••••";
+      if (field.tagName === "SELECT") value = field.selectedOptions[0]?.textContent;
+      if (field.dataset.field === "patterns") {
+        const domains = splitDomainPatterns(value);
+        value = domains.slice(0, 2).join(" · ") + (domains.length > 2 ? " +" + (domains.length - 2) : "");
+      }
+      preview.textContent = value || "—";
+      field.after(preview);
+    }
+  }
+  button.onclick = () => {
+    if (row.classList.contains("compact")) {
+      row.classList.remove("compact");
+      row.querySelectorAll(".preview").forEach(node => node.remove());
+      button.textContent = "完成";
+      fields[0].focus();
+    } else {
+      syncFromDom();
+      collapse();
+      filterRows();
+    }
+  };
+  collapse();
+}
+
+function refreshFilter() {
+  const select = $("#filter-proxy");
+  const previous = select.value;
+  select.replaceChildren(new Option("全部代理", ""), new Option("直连", DIRECT),
+    ...state.config.proxies.map(p => new Option(p.name || p.host, p.id)));
+  select.value = previous;
+  if (select.selectedIndex < 0) select.selectedIndex = 0;
+}
+
+function clearFilters() {
+  for (const id of ["#search", "#filter-proxy", "#filter-state"]) $(id).value = "";
+}
+
+function filterRows() {
+  const query = $("#search").value.trim().toLowerCase();
+  const target = $("#filter-proxy").value;
+  const mode = $("#filter-state").value;
+  let count = 0;
+  for (const row of elements.ruleList.rows) {
+    const select = row.querySelector("select");
+    const text = [getValue(row,"patterns"), getValue(row,"comment"), select.selectedOptions[0]?.textContent].join(" ").toLowerCase();
+    const enabled = getChecked(row, "enabled");
+    row.hidden = !text.includes(query) || (!!target && select.value !== target) ||
+      (mode === "on" && !enabled) || (mode === "off" && enabled) ||
+      (mode === "warn" && !row.querySelector(".warning").textContent);
+    if (!row.hidden) count++;
+  }
+  $("#matches").textContent = count + " / " + elements.ruleList.rows.length + " 条";
+}
+
+$(".filters").oninput = filterRows;
 init();
 
 async function init() {
@@ -216,7 +303,9 @@ function render() {
   renderProxies();
   renderRules();
   renderGlobalProxy();
+  refreshFilter();
   updateWarnings();
+  filterRows();
   updateSummary();
 }
 
@@ -257,6 +346,7 @@ function renderProxies() {
       dialog.showModal();
     });
     elements.proxyList.append(row);
+    compact(row);
   });
 }
 
@@ -269,6 +359,7 @@ function updateWarnings() {
 elements.ruleList.addEventListener("input", () => {
   syncFromDom();
   updateWarnings();
+  updateSummary();
 });
 
 function renderRules() {
@@ -299,6 +390,7 @@ function renderRules() {
       render();
     });
     elements.ruleList.append(row);
+    compact(row);
   });
 }
 
@@ -351,7 +443,7 @@ function syncFromDom() {
 function updateSummary() {
   const enabledText = state.config.enabled ? "已启用" : "未启用";
   const globalText = state.config.globalProxyEnabled ? "全局代理已启用" : "全局代理未启用";
-  elements.summary.textContent = `${enabledText}，${state.config.proxies.length} 个代理，${state.config.rules.length} 条规则，${globalText}。`;
+  elements.summary.textContent = `${enabledText}，${state.config.proxies.length} 个代理，${state.config.rules.length} 条规则 · ${state.config.rules.flatMap(r => r.patterns).length} 个域名，${globalText}。`;
 }
 
 function showStatus(message, type) {

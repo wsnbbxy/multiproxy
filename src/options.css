@@ -345,3 +345,44 @@ button:hover {
 button { white-space: nowrap; }
 #status { overflow-wrap: anywhere; max-height: 20vh; overflow-y: auto; }
 #proxy-list input[data-field="host"] { min-width: 150px; }
+
+[hidden] { display: none !important; }
+body { min-width: 0; }
+nav, .filters, .section-title, .section-actions { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+nav { margin-top:20px; }
+nav button { background:transparent; border-color:transparent; }
+nav [aria-pressed=true] { background:var(--accent); color:white; }
+.filters { padding:14px; }
+.filters input { flex:2 1 220px; }
+.filters select { flex:1 1 132px; }
+.compact :is(input:not([type=checkbox]),textarea,select) { display:none; }
+.compact td { padding:8px; }
+.preview { display:block; overflow-wrap:anywhere; max-width:26ch; }
+.warning { color:var(--danger); font-size:13px; }
+td:last-child { white-space:nowrap; }
+#rule-list tr:has([data-field=enabled]:not(:checked)) .preview { opacity:.6; }
+dialog { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:12px; }
+dialog form { display:grid; gap:14px; }
+dialog::backdrop { background:#10223766; }
+.footer { gap:12px; }
+#status { flex:1; }
+input, select, textarea, button { background-color:var(--panel); }
+@media (max-width: 960px) {
+  .global-proxy, .tester, .tools { grid-template-columns:1fr; }
+  table, tbody, tr, td { display:block; }
+  thead { display:none; }
+  tr { padding:12px; border-bottom:2px solid var(--line); }
+  tr td, tr.compact td { display:grid; grid-template-columns:6em minmax(0,1fr); gap:8px; padding:6px; border:none; }
+  td::before { content:attr(data-label); color:var(--muted); }
+  tr td:last-child { display:flex; flex-wrap:wrap; }
+  td .warning, td p { grid-column:2; }
+  #rule-list textarea, #proxy-list .proxy-test-cell { min-width:0; }
+  .footer { display:flex; flex-wrap:wrap; }
+  .footer button { margin:0; }
+  .shell { padding-bottom:180px; }
+}
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme:dark; --bg:#11171e; --panel:#1c252f; --text:#eef3f9; --muted:#b3c2d0; --line:#394758; --danger:#ff928a; --accent-dark:#78dfb8; }
+  button:hover { border-color:#89b4cd; }
+  .primary:hover { background:#17754f; }
+}
