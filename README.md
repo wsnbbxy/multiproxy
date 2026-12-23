@@ -70,16 +70,32 @@ Run regression tests with Node.js 22.18+:
 node --test tests/*.test.mjs
 ```
 
-## Routing and recovery (1.3.0)
+## Routing and recovery (1.6.0)
 
 - Turning the extension off releases its proxy settings so Chrome can use the
   underlying browser or system settings. Strict mode is off by default. When
   enabled, Chrome must use the PAC script or fail if the script is unavailable.
   Unmatched hosts can still go DIRECT unless global fallback is enabled.
 - Export omits passwords by default. Opt in for each plaintext export if needed.
-  On import, missing passwords become empty. Re-enter them before saving.
-- A changed save keeps one previous configuration in local extension storage,
+  Missing passwords become empty unless reuse is selected and ID, protocol, host, port and username all match.
+- Changed saves keep five previous configurations by default (adjustable from 1 to 20),
   including unencrypted credentials. Restore loads it into the form. Review it
-  before saving. Saving the restored version swaps the two versions.
+  before saving. Use Clear history to remove stored backups, including the legacy snapshot.
 - Saves from stale pages are rejected. Export unsaved edits before refreshing.
   Profiles sharing a host and port must use the same credentials.
+
+## Managing routes
+
+- Select 直连 DIRECT (proxyId "@direct") to bypass the global proxy for a rule.
+  The popup shows the configured route, not a measured exit IP. Ordinary host
+  rules include subdomains and take priority over wildcard rules. The editor
+  flags shadowed wildcard patterns and duplicate entries.
+- Filter rules by domain, comment, proxy or status. Bulk operations apply to
+  selected visible rows. Merging requires matching proxy and enabled state.
+  Copied rules must be edited to remove duplicate domains before saving.
+- Proxy groups are optional. Test all runs sequentially across all groups with
+  the saved proxy switch enabled. Stop skips remaining checks after the current
+  request. Timing includes PAC switching and the IP lookup.
+- File and text imports support replacement or merge. Merge keeps local
+  switches, global fallback and existing domains, remapping conflicting IDs.
+  Review the preview and save to apply. Older versions cannot read DIRECT rules.

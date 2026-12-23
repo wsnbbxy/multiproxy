@@ -167,7 +167,7 @@ function renderProxyOptions() {
   config.proxies.forEach((proxy) => {
     const option = document.createElement("option");
     option.value = proxy.id;
-    option.textContent = proxy.name || `${proxy.scheme}://${proxy.host}:${proxy.port}`;
+    option.textContent = (proxy.group ? "[" + proxy.group + "] " : "") + (proxy.name || proxy.host);
     proxySelect.append(option);
   });
 

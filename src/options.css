@@ -386,3 +386,16 @@ input, select, textarea, button { background-color:var(--panel); }
   button:hover { border-color:#89b4cd; }
   .primary:hover { background:#17754f; }
 }
+
+.backup-controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; grid-column:1/-1; }
+.backup-controls select, .section-actions select { width:auto; max-width:100%; }
+#limit { width:80px; }
+#proxy-list [data-field=group], .preview + .preview { margin-top:4px; }
+#proxy-list .preview:nth-of-type(2) { color:var(--muted); font-size:13px; }
+#proxy-list td:last-child { white-space:normal; }
+@media (max-width:960px) {
+  td input[data-field=group], td .preview:nth-of-type(2) { grid-column:2; }
+  td:has(.pick) { display:flex; }
+}
+
+#group-filter { width:auto; max-width:200px; }

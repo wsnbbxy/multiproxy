@@ -46,3 +46,57 @@ test('detect wildcard shadow and duplicates without flagging disabled parents', 
   rules[0].enabled=false;
   assert.deepEqual(ruleWarnings(rules)[1],[]);
 });
+
+import { prepareImport, bulkRules } from '../src/shared/manage.js';
+import { commitConfig, loadHistory, manageHistory, BACKUP_KEY } from '../src/shared/config.js';
+
+const original = { proxies: [{id:'p',host:'localhost',port:1234,username:'x',password:'secret'}],
+  rules: [{id:'r',patterns:['a.com'],comment:'A',proxyId:'p'}] };
+
+test('merge remaps colliding IDs, skips existing domains and never copies credentials to a new host', () => {
+  const raw = structuredClone(original);
+  delete raw.proxies[0].password;
+  assert.equal(prepareImport(original,raw,false,true).config.proxies[0].password,'secret');
+  assert.equal(prepareImport(original,raw,false,false).config.proxies[0].password,'');
+  raw.proxies[0].host = 'other.test';
+  raw.rules[0].patterns.push('b.com');
+  const {config,missing,skipped} = prepareImport(original,raw,true,true);
+  assert.equal(missing,1);
+  assert.equal(skipped,1);
+  assert.equal(config.proxies[1].password,'');
+  assert.notEqual(config.rules[0].id,config.rules[1].id);
+  assert.equal(findProxyForHost(config,'a.com').proxy.host,'localhost');
+  assert.equal(findProxyForHost(config,'b.com').proxy.host,'other.test');
+});
+
+test('bulk operations preserve unselected rules, comments and unique IDs', () => {
+  const rules = validateConfig(original).config.rules;
+  rules.push({...rules[0],id:'s',patterns:['b.com'],comment:'B'});
+  const pick = new Set(['r']);
+  const moved = bulkRules(rules,pick,'move',DIRECT);
+  assert.equal(moved[1].proxyId,'p');
+  assert.equal(bulkRules(rules,pick,'disable')[1].enabled,true);
+  pick.add('s');
+  assert.throws(()=>bulkRules(moved,pick,'merge'));
+  const merged = bulkRules(rules,pick,'merge');
+  assert.equal(merged[0].comment,'A / B');
+  const split = bulkRules(merged,pick,'split');
+  assert.notEqual(split[0].id,split[1].id);
+  assert.deepEqual(split.flatMap(r=>r.patterns),['a.com','b.com']);
+});
+
+test('bounded history migrates the old backup, trims and clears all snapshots', async () => {
+  const data = {[BACKUP_KEY]:original};
+  globalThis.chrome = {storage:{local:{get:async()=>structuredClone(data),
+    set:async patch=>Object.assign(data,structuredClone(patch))}}};
+  assert.equal((await loadHistory()).entries[0].config.proxies[0].password,'secret');
+  await manageHistory(2,false);
+  for (let i=0;i<4;i++) await commitConfig({...original,revision:i,enabled:i%2===0},async()=>{});
+  const {entries} = await loadHistory();
+  assert.deepEqual(entries.map(e=>e.config.enabled),[true,false]);
+  await manageHistory(1,false);
+  assert.equal((await loadHistory()).entries.length,1);
+  await manageHistory(1,true);
+  assert.equal((await loadHistory()).entries.length,0);
+  assert.equal(data[BACKUP_KEY],null);
+});

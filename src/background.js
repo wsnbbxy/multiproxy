@@ -1,4 +1,4 @@
-import { loadConfig, normalizeProxy, commitConfig } from "./shared/config.js";
+import { loadConfig, normalizeProxy, commitConfig, manageHistory } from "./shared/config.js";
 import { buildPacScript, formatPacProxy } from "./shared/pac.js";
 
 const AUTH_RETRY_LIMIT = 2;
@@ -25,6 +25,13 @@ chrome.proxy.onProxyError.addListener((details) => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "history") {
+    enqueue(() => manageHistory(message.limit, message.clear === true)).then(
+      () => sendResponse({ ok: true }),
+      error => sendResponse({ ok: false, error: error.message })
+    );
+    return true;
+  }
   if (message?.type === "save-config") {
     enqueue(() => commitConfig(message.config, applyConfig)).then(
       (config) => sendResponse({ ok: true, config }),

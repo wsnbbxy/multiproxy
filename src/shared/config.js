@@ -1,6 +1,8 @@
 export const DIRECT = "@direct";
 export const STORAGE_KEY = "multiProxyRouterConfig";
 
+export const HISTORY_KEY = STORAGE_KEY + "History";
+export const LIMIT_KEY = STORAGE_KEY + "Limit";
 export const BACKUP_KEY = STORAGE_KEY + "Backup";
 
 export const DEFAULT_CONFIG = Object.freeze({
@@ -65,6 +67,7 @@ export function normalizeProxy(proxy) {
   return {
     id,
     name,
+    group: cleanText(proxy.group),
     scheme,
     host,
     port,
@@ -292,7 +295,9 @@ export async function commitConfig(config, apply) {
     const changes = { [STORAGE_KEY]: next };
     const { revision, ...snapshot } = previous;
     if (JSON.stringify(snapshot) !== JSON.stringify(validation.config)) {
+      const { entries, limit } = await loadHistory();
       changes[BACKUP_KEY] = snapshot;
+      changes[HISTORY_KEY] = [{ time: Date.now(), config: snapshot }, ...entries].slice(0, limit);
     }
     await chrome.storage.local.set(changes);
   } catch (error) {
@@ -322,4 +327,19 @@ export function exportConfig(config, includePasswords = false) {
     for (const proxy of result.proxies) delete proxy.password;
   }
   return JSON.stringify(result, null, 2);
+}
+
+export async function loadHistory() {
+  const data = await chrome.storage.local.get([HISTORY_KEY, LIMIT_KEY, BACKUP_KEY]);
+  const entries = data[HISTORY_KEY] ?? (data[BACKUP_KEY] ? [{ time: 0, config: data[BACKUP_KEY] }] : []);
+  return { entries, limit: data[LIMIT_KEY] ?? 5 };
+}
+
+export async function manageHistory(limit, clear) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new Error("保留数量应为 1–20");
+  const { entries } = await loadHistory();
+  const kept = clear ? [] : entries.slice(0, limit);
+  await chrome.storage.local.set({
+    [HISTORY_KEY]: kept, [LIMIT_KEY]: limit, [BACKUP_KEY]: kept[0]?.config ?? null
+  });
 }
