@@ -1,5 +1,5 @@
 import {
-  STORAGE_KEY,
+  STORAGE_KEY, parseHost, removeProxy,
   createId,
   DEFAULT_CONFIG,
   loadConfig,
@@ -33,8 +33,27 @@ const elements = {
   ruleTemplate: document.querySelector("#rule-row-template")
 };
 
+const $ = selector => document.querySelector(selector);
+let dirty = false;
+function markDirty(value = true) {
+  dirty = value;
+  $("#discard").disabled = !value;
+  $("#save").textContent = value ? "保存并应用 •" : "保存并应用";
+  if (value) showStatus("有未保存的修改");
+}
+document.addEventListener("input", event => {
+  if (event.target.matches("[data-field], #enabled, #strict-mode, #global-proxy-enabled, #global-proxy-id")) markDirty();
+});
+window.addEventListener("beforeunload", event => {
+  if (dirty) { event.preventDefault(); event.returnValue = ""; }
+});
+$("#discard").onclick = () => {
+  if (confirm("放弃未保存的修改并重新加载？")) init();
+};
+
 document.querySelector("#add-proxy").addEventListener("click", () => {
   syncFromDom();
+  markDirty();
   state.config.proxies.push({
     id: createId("proxy"),
     name: "",
@@ -49,6 +68,7 @@ document.querySelector("#add-proxy").addEventListener("click", () => {
 
 document.querySelector("#add-rule").addEventListener("click", () => {
   syncFromDom();
+  markDirty();
   state.config.rules.push({
     id: createId("rule"),
     patterns: [],
@@ -71,6 +91,7 @@ document.querySelector("#save").addEventListener("click", async () => {
   try {
     document.querySelector("main").inert = true;
     state.config = await saveConfig({ ...validation.config, revision: state.config.revision });
+    markDirty(false);
     render();
     showStatus("已保存并应用。", "success");
   } catch (error) {
@@ -119,6 +140,7 @@ function previewImport(parsed) {
   const missing = parsed.proxies.some((proxy) => !Object.hasOwn(proxy, "password"));
   const warning = missing ? "\n缺少密码的代理将使用空密码，请在保存前补填。" : "";
   if (!confirm("替换当前表单？" + counts(state.config) + " → " + counts(validation.config) + warning)) return;
+  markDirty();
   state.config = { ...validation.config, revision: state.config.revision };
   render();
   showStatus("已载入，点击保存后生效。" + warning, "success");
@@ -126,11 +148,11 @@ function previewImport(parsed) {
 
 document.querySelector("#test-rule").addEventListener("click", () => {
   syncFromDom();
-  const host = elements.testHost.value.trim();
+  const host = parseHost(elements.testHost.value);
   const validation = validateConfig(state.config);
 
   if (!host) {
-    elements.testResult.textContent = "请输入要测试的域名。";
+    elements.testResult.textContent = "请输入有效域名或网址。";
     return;
   }
 
@@ -180,6 +202,8 @@ init();
 async function init() {
   try {
     state.config = await loadConfig();
+    markDirty(false);
+    showStatus("");
     render();
   } catch (error) {
     showStatus(`加载配置失败：${error.message}`, "error");
@@ -212,13 +236,24 @@ function renderProxies() {
     });
     row.querySelector('[data-action="delete-proxy"]').addEventListener("click", () => {
       syncFromDom();
-      state.config.proxies = state.config.proxies.filter((item) => item.id !== proxy.id);
-      state.config.rules = state.config.rules.filter((rule) => rule.proxyId !== proxy.id);
-      if (state.config.globalProxyId === proxy.id) {
-        state.config.globalProxyEnabled = false;
-        state.config.globalProxyId = "";
-      }
-      render();
+      const cfg = state.config;
+      const rules = cfg.rules.filter(r => r.proxyId === proxy.id);
+      const current = cfg.proxies.find(p => p.id === proxy.id);
+      $("#impact").textContent = current.name + " · " + rules.length + " 条规则 · " +
+        rules.flatMap(r => r.patterns).length + " 个域名" +
+        (cfg.globalProxyId === proxy.id && cfg.globalProxyEnabled ? " · 当前全局代理" : "");
+      const targets = cfg.proxies.filter(p => p.id !== proxy.id);
+      $("#move").replaceChildren(...targets.map(p => new Option("迁移至 " + (p.name || p.host), p.id)),
+        new Option("同时删除关联规则并取消相关全局设置", ""));
+      const dialog = $("#remove");
+      dialog.returnValue = "";
+      dialog.onclose = () => {
+        if (dialog.returnValue !== "ok") return;
+        removeProxy(cfg, proxy.id, $("#move").value);
+        markDirty();
+        render();
+      };
+      dialog.showModal();
     });
     elements.proxyList.append(row);
   });
@@ -245,6 +280,8 @@ function renderRules() {
 
     row.querySelector('[data-action="delete-rule"]').addEventListener("click", () => {
       syncFromDom();
+      if (!confirm("删除这条规则及其中全部域名？")) return;
+      markDirty();
       state.config.rules = state.config.rules.filter((item) => item.id !== rule.id);
       render();
     });
@@ -287,7 +324,7 @@ function syncFromDom() {
     host: getValue(row, "host"),
     port: Number(getValue(row, "port")),
     username: getValue(row, "username"),
-    password: getValue(row, "password")
+    password: row.querySelector('[data-field="password"]').value
   }));
   state.config.rules = Array.from(elements.ruleList.querySelectorAll("tr")).map((row) => ({
     id: row.dataset.id,

@@ -94,7 +94,7 @@
           <p>输入域名，检查当前表单配置会命中哪条规则。</p>
         </div>
         <div class="test-controls">
-          <input id="test-host" type="text" placeholder="github.com">
+          <input id="test-host" type="text" placeholder="域名或完整网址">
           <button id="test-rule" type="button">测试</button>
         </div>
         <p id="test-result"></p>
@@ -114,7 +114,13 @@
         <textarea id="config-json" spellcheck="false" placeholder="导出的配置会显示在这里，也可以粘贴 JSON 后导入"></textarea>
       </section>
 
+      <dialog id="remove"><form method="dialog">
+        <h2>删除代理</h2><p id="impact"></p>
+        <select id="move" aria-label="关联规则处理方式"></select>
+        <button value="cancel">取消</button> <button class="ghost" value="ok">确认删除</button>
+      </form></dialog>
       <footer class="footer">
+        <button id="discard" disabled>放弃修改</button>
         <p id="status" role="status"></p>
         <button id="save" class="primary" type="button">保存并应用</button>
       </footer>

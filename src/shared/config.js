@@ -54,7 +54,8 @@ export function normalizeProxy(proxy) {
   const name = cleanText(proxy.name) || "未命名代理";
   const scheme = PROXY_SCHEMES.includes(proxy.scheme) ? proxy.scheme : "http";
   const host = cleanHost(proxy.host);
-  const port = Number.parseInt(proxy.port, 10);
+  const port = typeof proxy.port === "number" ? proxy.port :
+    /^\d+$/.test(cleanText(proxy.port)) ? Number(proxy.port) : NaN;
 
   if (!isValidDomain(host) || !Number.isInteger(port) || port < 1 || port > 65535) {
     return null;
@@ -144,20 +145,38 @@ export function normalizeDomainPattern(value) {
     return "";
   }
 
-  const withoutScheme = pattern.replace(/^[a-z][a-z0-9+.-]*:\/\//, "");
-  const withoutPath = withoutScheme.split(/[/?#]/)[0];
-  const trimmed = withoutPath.replace(/^\.+|\.+$/g, "");
+  const raw = pattern.replace(/^[a-z][a-z0-9+.-]*:\/\//, "");
+  const wildcard = raw.startsWith("*.");
+  const host = parseHost(wildcard ? raw.slice(2) : raw);
+  return host && wildcard ? "*." + host : host;
+}
 
-  if (!trimmed || trimmed === "*") {
+export function parseHost(value) {
+  const raw = cleanText(value).replace(/^https?:\/\//i, "");
+  const authority = raw.split(/[/?#]/)[0];
+  if (!authority || /[\s@*\\%]/.test(authority)) return "";
+  const literal = authority.split(":").length > 2 && !authority.startsWith("[");
+  const input = literal ? "[" + authority + "]" : authority;
+  try {
+    const host = new URL("http://" + input).hostname.replace(/\.$/, "");
+    const original = input.replace(/:\d+$/, "").replace(/\.$/, "");
+    if (/^\d+(\.\d+){3}$/.test(host) && original !== host) return "";
+    return isValidDomain(host) ? host : "";
+  } catch {
     return "";
   }
+}
 
-  if (trimmed.startsWith("*.")) {
-    const suffix = trimmed.slice(2);
-    return isValidDomain(suffix) ? `*.${suffix}` : "";
+export function removeProxy(config, id, target) {
+  if (target && !config.proxies.some(p => p.id === target && p.id !== id)) throw new Error("无效迁移目标");
+  config.proxies = config.proxies.filter(p => p.id !== id);
+  if (target) {
+    for (const rule of config.rules) if (rule.proxyId === id) rule.proxyId = target;
+  } else config.rules = config.rules.filter(rule => rule.proxyId !== id);
+  if (config.globalProxyId === id) {
+    config.globalProxyId = target;
+    if (!target) config.globalProxyEnabled = false;
   }
-
-  return isValidDomain(trimmed) ? trimmed : "";
 }
 
 export function validateConfig(config) {
@@ -286,17 +305,13 @@ function cleanText(value) {
 }
 
 function cleanHost(value) {
-  return cleanText(value)
-    .replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
-    .split(/[/:?#]/)[0]
-    .toLowerCase();
+  return parseHost(value);
 }
 
 function isValidDomain(value) {
-  if (value.length > 253 || value.includes("..")) {
-    return false;
-  }
-  return /^[a-z0-9-]+(\.[a-z0-9-]+)*$/i.test(value);
+  if (value.startsWith("[") && value.endsWith("]")) return true;
+  return value.length <= 253 && value.split(".").every(label =>
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
 }
 
 export function exportConfig(config, includePasswords = false) {
