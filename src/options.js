@@ -259,14 +259,14 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 let proxyMetadataDirty = false;
-const pages = ["proxies", "rules", "routing", "test", "backup"];
+const tabs = document.querySelectorAll("nav [data-tab]");
 function selectPage(key) {
   if (key === "backup") refreshHistory();
   document.querySelectorAll("[data-page]").forEach(panel => panel.hidden = panel.dataset.page !== key);
-  document.querySelectorAll("nav button").forEach((button,i) =>
-    button.setAttribute("aria-pressed", String(pages[i] === key)));
+  tabs.forEach(button =>
+    button.setAttribute("aria-pressed", String(button.dataset.tab === key)));
 }
-document.querySelectorAll("nav button").forEach((button,i) => {
+tabs.forEach(button => {
   button.onclick = () => {
     if (proxyMetadataDirty) {
       syncFromDom();
@@ -277,10 +277,10 @@ document.querySelectorAll("nav button").forEach((button,i) => {
       filterRows();
       proxyMetadataDirty = false;
     }
-    selectPage(pages[i]);
+    selectPage(button.dataset.tab);
   };
 });
-selectPage("proxies");
+selectPage(tabs[0].dataset.tab);
 
 function compact(row) {
   const headers = row.closest("table").tHead.rows[0].cells;
@@ -301,7 +301,7 @@ function compact(row) {
     if (rule) showStatus("已复制，请修改重复域名后保存。");
   };
   const button = row.querySelector('[data-action="edit"]');
-  const fields = [...row.querySelectorAll('input:not([type=checkbox]), textarea, select')];
+  const fields = [...row.querySelectorAll('input:not([type=checkbox]), textarea, select:not([data-field=proxyId])')];
   function collapse() {
     row.classList.add("compact");
     button.textContent = "编辑";

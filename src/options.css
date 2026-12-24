@@ -355,7 +355,8 @@ nav [aria-pressed=true] { background:var(--accent); color:white; }
 .filters { padding:14px; }
 .filters input { flex:2 1 220px; }
 .filters select { flex:1 1 132px; }
-.compact :is(input:not([type=checkbox]),textarea,select) { display:none; }
+.compact :is(input:not([type=checkbox]),textarea,select:not([data-field=proxyId])) { display:none; }
+#rule-list select[data-field=proxyId] { min-width: min(145px, 100%); }
 .compact td { padding:8px; }
 .preview { display:block; overflow-wrap:anywhere; max-width:26ch; }
 .warning { color:var(--danger); font-size:13px; }
