@@ -20,7 +20,11 @@
       </header>
       <p id="migration" role="alert" class="warning"></p>
       <nav aria-label="设置分类">
-        <button>代理管理</button><button>域名规则</button><button>路由设置</button><button>测试诊断</button><button>备份与恢复</button>
+        <button data-tab="rules">域名规则</button>
+        <button data-tab="proxies">代理管理</button>
+        <button data-tab="routing">路由设置</button>
+        <button data-tab="test">测试诊断</button>
+        <button data-tab="backup">备份与恢复</button>
       </nav>
 
       <section data-page="proxies" class="panel">
